@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ app_name }}</title>
+    <!-- Bootstrap 5 & Bootstrap Icons (Lightweight CDN) -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="/static/css/style.css" rel="stylesheet">
+</head>
+<body>
+    <!-- Top Navigation Bar -->
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark-surface border-bottom border-subtle sticky-top">
+        <div class="container-fluid px-3 px-lg-4">
+            <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold" href="/">
+                <span class="brand-icon"><i class="bi bi-cpu-fill"></i></span>
+                <span>MT5 Algo Manager</span>
+            </a>
+
+            <div class="d-flex align-items-center gap-3">
+                <span id="ws-status-badge" class="badge rounded-pill text-bg-secondary d-flex align-items-center gap-1">
+                    <i class="bi bi-circle-fill status-dot"></i>
+                    <span>Connecting...</span>
+                </span>
+                <span class="text-secondary small d-none d-md-inline">
+                    <i class="bi bi-person-circle me-1"></i>{{ username }}
+                </span>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container-fluid px-3 px-lg-4 py-4">
+        <!-- Quick Section Navigation Pills (Desktop/Tablet) -->
+        <div class="d-none d-md-flex flex-wrap gap-2 mb-4">
+            <a href="#section-overview" class="btn btn-sm btn-outline-light-subtle">Overview</a>
+            <a href="#section-terminals" class="btn btn-sm btn-outline-light-subtle">MT5 Terminals & Algo</a>
+            <a href="#section-prices" class="btn btn-sm btn-outline-light-subtle">Live Prices</a>
+            <a href="#section-alerts" class="btn btn-sm btn-outline-light-subtle">Price Alerts</a>
+            <a href="#section-history" class="btn btn-sm btn-outline-light-subtle">Alert History</a>
+            <a href="#section-telegram" class="btn btn-sm btn-outline-light-subtle">Telegram Settings</a>
+        </div>
+
+        <!-- 1. Overview / Statistics -->
+        <section id="section-overview" class="mb-4">
+            <!-- <div class="row g-2 g-md-3">
+                <div class="col-6 col-xl-3">
+                    <div class="card stat-card h-100">
+                        <div class="card-body p-3">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <p class="stat-label mb-1">Connected Terminals</p>
+                                    <h3 class="stat-value mb-0">
+                                        <span id="stat-connected">0</span>
+                                        <span class="text-secondary fs-6">/ <span id="stat-total-terminals">0</span></span>
+                                    </h3>
+                                </div>
+                                <div class="stat-icon bg-primary-subtle text-primary d-none d-sm-inline-flex">
+                                    <i class="bi bi-pc-display-horizontal"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-6 col-xl-3">
+                    <div class="card stat-card h-100">
+                        <div class="card-body p-3">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <p class="stat-label mb-1">Active Algos</p>
+                                    <h3 class="stat-value mb-0" id="stat-algo-active">0</h3>
+                                </div>
+                                <div class="stat-icon bg-success-subtle text-success d-none d-sm-inline-flex">
+                                    <i class="bi bi-lightning-charge-fill"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-6 col-xl-3">
+                    <div class="card stat-card h-100">
+                        <div class="card-body p-3">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <p class="stat-label mb-1">Total Floating P&amp;L</p>
+                                    <h3 class="stat-value mb-0" id="stat-total-floating">+0.00</h3>
+                                </div>
+                                <div class="stat-icon bg-success-subtle text-success d-none d-sm-inline-flex">
+                                    <i class="bi bi-cash-stack"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-6 col-xl-3">
+                    <div class="card stat-card h-100">
+                        <div class="card-body p-3">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <p class="stat-label mb-1">Total SL Risk</p>
+                                    <h3 class="stat-value mb-0" id="stat-total-sl-risk">0.00</h3>
+                                </div>
+                                <div class="stat-icon bg-danger-subtle text-danger d-none d-sm-inline-flex">
+                                    <i class="bi bi-shield-exclamation"></i>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div> -->
+            <div class="d-flex gap-3 mt-2 px-1 small text-secondary">
+                <span><i class="bi bi-bell-fill text-warning me-1"></i>Active Alerts: <strong class="text-light" id="stat-active-alerts">0</strong></span>
+                <span><i class="bi bi-check2-circle text-info me-1"></i>Triggered Today: <strong class="text-light" id="stat-triggered-alerts">0</strong></span>
+            </div>
+        </section>
+
+        <!-- Live MT5 Prices -->
+        <section id="section-prices" class="mb-4">
+            <div class="card panel-card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0 fw-semibold"><i class="bi bi-graph-up-arrow me-2 text-success"></i>Live MT5 Prices</h5>
+                    <small class="text-secondary">Streamed from connected MT5 terminals</small>
+                </div>
+                <div class="card-body">
+                    <form id="watch-form" class="input-group input-group-sm mb-3" style="max-width: 420px;">
+                        <input type="text" id="watch-symbol" class="form-control form-control-dark text-uppercase"
+                               placeholder="Add symbol, e.g. XAUUSD" maxlength="30" required>
+                        <button class="btn btn-success" type="submit"><i class="bi bi-plus-lg me-1"></i>Add Symbol</button>
+                    </form>
+                    <div id="live-prices" class="row g-2">
+                        <div class="col-12 text-secondary small">Waiting for ticks from a connected terminal…</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. Master Algo Control + 3. Connected MT5 Terminals & Individual Algo Controls -->
+        <section id="section-terminals" class="mb-4">
+            <div class="card panel-card">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-3">
+                    <div>
+                        <h5 class="mb-0 fw-semibold">
+                            <i class="bi bi-hdd-network me-2 text-primary"></i>Connected MT5 Terminals & Algo Controls
+                        </h5>
+                        <small class="text-secondary">Manage individual terminals or toggle all connected terminals together</small>
+                    </div>
+
+                    <!-- Master Algo & Trade Control -->
+                    <div class="d-flex flex-wrap align-items-center gap-2 master-controls">
+                        <span class="small text-secondary me-1 d-none d-sm-inline">Master Control:</span>
+                        <button type="button" id="btn-master-on" class="btn btn-sm btn-success touch-btn">
+                            <i class="bi bi-play-fill me-1"></i>Master ON
+                        </button>
+                        <button type="button" id="btn-master-off" class="btn btn-sm btn-warning touch-btn">
+                            <i class="bi bi-stop-fill me-1"></i>Master OFF
+                        </button>
+                        <button type="button" id="btn-master-close-all" class="btn btn-sm btn-danger touch-btn">
+                            <i class="bi bi-x-octagon-fill me-1"></i>Close All
+                        </button>
+                        <button type="button" id="btn-add-terminal" class="btn btn-sm btn-primary touch-btn ms-lg-2" data-bs-toggle="modal" data-bs-target="#terminalModal">
+                            <i class="bi bi-plus-lg me-1"></i>Register
+                        </button>
+                    </div>
+                </div>
+
+                <div class="card-body p-2 p-md-3">
+                    <div id="terminals-list" class="row g-3">
+                        <div class="col-12 text-center py-4 text-secondary">
+                            <i class="bi bi-plug fs-4 d-block mb-1"></i>
+                            No MT5 terminals registered yet. Click <strong>Register</strong> to add one.
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. Price Alert Management -->
+        <section id="section-alerts" class="mb-4">
+            <div class="row g-4">
+                <!-- Create Price Alert Form -->
+                <div class="col-12 col-lg-4">
+                    <div class="card panel-card h-100">
+                        <div class="card-header">
+                            <h5 class="mb-0 fw-semibold">
+                                <i class="bi bi-plus-circle me-2 text-warning"></i>Create Price Alert
+                            </h5>
+                        </div>
+                        <div class="card-body">
+                            <form id="price-alert-form">
+                                <div class="mb-3">
+                                    <label for="alert-symbol" class="form-label small text-secondary">Symbol</label>
+                                    <input type="text" class="form-control form-control-dark" id="alert-symbol"
+                                           placeholder="e.g. XAUUSD, BTCUSD, EURUSD" required>
+                                </div>
+                                <div class="mb-3">
+                                    <label for="alert-price" class="form-label small text-secondary">Target Price</label>
+                                    <input type="number" step="any" class="form-control form-control-dark" id="alert-price"
+                                           placeholder="e.g. 2650.50" required>
+                                </div>
+                                <div class="mb-3">
+                                    <label for="alert-condition" class="form-label small text-secondary">Condition</label>
+                                    <select class="form-select form-control-dark" id="alert-condition" required>
+                                        <option value="above">Price Above (&gt;=)</option>
+                                        <option value="below">Price Below (&lt;=)</option>
+                                    </select>
+                                </div>
+                                <div class="mb-3">
+                                    <label for="alert-notify" class="form-label small text-secondary">Notification Type</label>
+                                    <select class="form-select form-control-dark" id="alert-notify" required>
+                                        <option value="both">Both (Website + Telegram)</option>
+                                        <option value="website">Website Only</option>
+                                        <option value="telegram">Telegram Only</option>
+                                    </select>
+                                </div>
+                                <button type="submit" class="btn btn-warning w-100 fw-semibold">
+                                    <i class="bi bi-bell-plus me-1"></i>Add Price Alert
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Active Price Alerts Table -->
+                <div class="col-12 col-lg-8">
+                    <div class="card panel-card h-100">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h5 class="mb-0 fw-semibold">
+                                <i class="bi bi-list-check me-2 text-warning"></i>Price Alert Management
+                            </h5>
+                            <span class="badge text-bg-dark border border-subtle">Live MT5 Tick Feed</span>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-dark-custom table-hover align-middle mb-0">
+                                    <thead>
+                                        <tr>
+                                            <th>Symbol</th>
+                                            <th>Condition</th>
+                                            <th>Target Price</th>
+                                            <th>Live Price</th>
+                                            <th>Notify</th>
+                                            <th>Status</th>
+                                            <th class="text-end">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="alerts-table-body">
+                                        <tr>
+                                            <td colspan="7" class="text-center py-4 text-secondary">
+                                                <i class="bi bi-bell-slash fs-4 d-block mb-1"></i>
+                                                No price alerts created yet. Live alert engine will be enabled in <strong>Phase 5</strong>.
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 5. Triggered Alert History & 6. Telegram Notification Settings -->
+        <div class="row g-4">
+            <!-- Triggered Alert History -->
+            <section id="section-history" class="col-12 col-lg-7">
+                <div class="card panel-card h-100">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0 fw-semibold">
+                            <i class="bi bi-clock-history me-2 text-info"></i>Triggered Alert History
+                        </h5>
+                        <button type="button" id="btn-clear-history" class="btn btn-sm btn-outline-secondary" data-phase="5">
+                            Refresh
+                        </button>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-dark-custom table-hover align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th>Time</th>
+                                        <th>Symbol</th>
+                                        <th>Target</th>
+                                        <th>Triggered At</th>
+                                        <th>Channel</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="history-table-body">
+                                    <tr>
+                                        <td colspan="5" class="text-center py-4 text-secondary">
+                                            No triggered alerts recorded yet.
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Telegram Notification Settings -->
+            <section id="section-telegram" class="col-12 col-lg-5">
+                <div class="card panel-card h-100">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0 fw-semibold">
+                            <i class="bi bi-telegram me-2 text-info"></i>Telegram Notification Settings
+                        </h5>
+                        <span id="telegram-status-badge" class="badge {% if telegram_enabled %}text-bg-success{% else %}text-bg-secondary{% endif %}">
+                            {% if telegram_enabled %}Enabled{% else %}Not Configured{% endif %}
+                        </span>
+                    </div>
+                    <div class="card-body">
+                        <p class="small text-secondary mb-3">
+                            Bot token and Chat ID are stored securely in <code>.env</code> environment variables.
+                        </p>
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" id="tg-notify-price" checked>
+                            <label class="form-check-label small" for="tg-notify-price">Notify when Price Target hits</label>
+                        </div>
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" id="tg-notify-disconnect" checked>
+                            <label class="form-check-label small" for="tg-notify-disconnect">Notify when MT5 Terminal disconnects</label>
+                        </div>
+                        <div class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" id="tg-notify-algo" checked>
+                            <label class="form-check-label small" for="tg-notify-algo">Notify when Algo ON/OFF command executes</label>
+                        </div>
+                        <div class="d-flex gap-2">
+                            <button type="button" id="btn-save-telegram" class="btn btn-sm btn-primary" data-phase="6">
+                                Save Preferences
+                            </button>
+                            <button type="button" id="btn-test-telegram" class="btn btn-sm btn-outline-info" data-phase="6">
+                                <i class="bi bi-send me-1"></i>Send Test Message
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- Register Terminal Modal -->
+    <div class="modal fade" id="terminalModal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content bg-dark-surface text-light border-subtle">
+                <div class="modal-header border-subtle">
+                    <h5 class="modal-title" id="terminal-modal-title">Register MT5 Terminal</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="terminal-form">
+                        <label for="terminal-name" class="form-label small text-secondary">Terminal Name</label>
+                        <input type="text" id="terminal-name" class="form-control form-control-dark" maxlength="60" placeholder="e.g. Exness Live 1" required>
+                        <label for="terminal-path" class="form-label small text-secondary mt-3">Terminal Path <span class="text-secondary">(optional)</span></label>
+                        <input type="text" id="terminal-path" class="form-control form-control-dark" maxlength="260" placeholder="e.g. C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe">
+                        <button type="submit" id="terminal-submit" class="btn btn-primary w-100 mt-3">Register</button>
+                    </form>
+                    <div id="token-result" class="d-none mt-3">
+                        <div class="alert alert-warning small mb-2">Copy this token into the Controller EA input <code>TerminalToken</code>. Keep it secret.</div>
+                        <div class="input-group">
+                            <input type="text" id="token-value" class="form-control form-control-dark" readonly>
+                            <button class="btn btn-outline-info" type="button" id="btn-copy-token">Copy</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Mobile Bottom Navigation Bar -->
+    <nav class="mobile-bottom-nav d-md-none">
+        <a href="#section-overview" class="mobile-nav-item"><i class="bi bi-speedometer2"></i><span>Overview</span></a>
+        <a href="#section-terminals" class="mobile-nav-item"><i class="bi bi-hdd-network"></i><span>Terminals</span></a>
+        <a href="#section-prices" class="mobile-nav-item"><i class="bi bi-graph-up"></i><span>Prices</span></a>
+        <a href="#section-alerts" class="mobile-nav-item"><i class="bi bi-bell"></i><span>Alerts</span></a>
+    </nav>
+
+    <!-- Website Notification Toast Container -->
+    <div class="toast-container position-fixed bottom-0 end-0 p-3 mobile-toast-offset" id="toast-container"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

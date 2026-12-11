@@ -1,0 +1,229 @@
+:root {
+    --bg-body: #0f172a;
+    --bg-surface: #1e293b;
+    --bg-surface-hover: #273549;
+    --border-subtle: #334155;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+}
+
+body {
+    background-color: var(--bg-body);
+    color: var(--text-primary);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.bg-dark-surface {
+    background-color: var(--bg-surface) !important;
+}
+
+.border-subtle {
+    border-color: var(--border-subtle) !important;
+}
+
+.brand-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #3b82f6, #06b6d4);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+}
+
+.status-dot {
+    font-size: 0.5rem;
+}
+
+.btn-outline-light-subtle {
+    color: var(--text-secondary);
+    border-color: var(--border-subtle);
+    background-color: var(--bg-surface);
+}
+
+.btn-outline-light-subtle:hover {
+    color: #fff;
+    background-color: var(--bg-surface-hover);
+    border-color: #475569;
+}
+
+.stat-card,
+.panel-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    color: var(--text-primary);
+}
+
+.panel-card .card-header {
+    background-color: rgba(15, 23, 42, 0.35);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.9rem 1.25rem;
+}
+
+.stat-label {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+}
+
+.stat-value {
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.stat-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+}
+
+.table-dark-custom {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--text-primary);
+    --bs-table-border-color: var(--border-subtle);
+    --bs-table-hover-bg: var(--bg-surface-hover);
+    --bs-table-hover-color: #ffffff;
+}
+
+.table-dark-custom thead th {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+    font-weight: 600;
+    padding: 0.75rem 1rem;
+    border-bottom-width: 1px;
+}
+
+.table-dark-custom tbody td {
+    padding: 0.85rem 1rem;
+}
+
+.form-control-dark {
+    background-color: #0f172a;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+}
+
+.form-control-dark:focus {
+    background-color: #0f172a;
+    border-color: #3b82f6;
+    color: #fff;
+    box-shadow: 0 0 0 0.2rem rgba(59, 130, 246, 0.25);
+}
+
+.form-control-dark::placeholder {
+    color: #64748b;
+}
+
+/* Mobile-first Terminal Cards & P&L Badges */
+.terminal-card {
+    background-color: #0f172a;
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 1rem;
+    transition: border-color 0.2s ease;
+}
+
+.terminal-card.is-online {
+    border-color: rgba(34, 197, 94, 0.35);
+}
+
+.terminal-card.is-offline {
+    border-color: rgba(239, 68, 68, 0.35);
+    opacity: 0.85;
+}
+
+.metric-box {
+    background-color: rgba(30, 41, 59, 0.75);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 0.65rem 0.85rem;
+}
+
+.metric-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    margin-bottom: 0.15rem;
+}
+
+.pnl-pos {
+    color: #22c55e !important;
+}
+
+.pnl-neg {
+    color: #ef4444 !important;
+}
+
+.pnl-zero {
+    color: var(--text-secondary) !important;
+}
+
+.touch-btn {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+}
+
+.mobile-bottom-nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 1030;
+    background-color: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: space-around;
+    padding: 0.45rem 0.25rem;
+}
+
+.mobile-nav-item {
+    color: var(--text-secondary);
+    text-decoration: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-size: 0.7rem;
+    gap: 0.15rem;
+    padding: 0.2rem 0.6rem;
+}
+
+.mobile-nav-item i {
+    font-size: 1.15rem;
+}
+
+.mobile-nav-item:hover,
+.mobile-nav-item:active {
+    color: #fff;
+}
+
+@media (max-width: 767.98px) {
+    body {
+        padding-bottom: 72px;
+    }
+    .mobile-toast-offset {
+        bottom: 64px !important;
+    }
+    .stat-value {
+        font-size: 1.35rem;
+    }
+    .master-controls {
+        width: 100%;
+    }
+    .master-controls .touch-btn {
+        flex: 1 1 auto;
+    }
+}

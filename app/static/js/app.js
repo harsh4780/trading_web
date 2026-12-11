@@ -1,0 +1,526 @@
+/**
+ * MT5 Algo Manager & Price Alert Dashboard - Frontend Controller (Phase 2)
+ */
+
+const DashboardApp = (() => {
+    let ws = null;
+    let reconnectTimer = null;
+    let terminals = [];
+    const livePrices = {};
+
+    function init() {
+        connectWebSocket();
+        refreshAll();
+        bindHandlers();
+        // Re-render every 5s so "last heartbeat" stays fresh and stale terminals flip
+        setInterval(refreshAll, 5000);
+    }
+
+    function refreshAll() {
+        fetchDashboardSummary();
+        fetchTerminals();
+        fetchPrices();
+    }
+
+    /* ---------- WebSocket ---------- */
+    function connectWebSocket() {
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        setWsStatus("connecting");
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+        ws.onopen = () => {
+            setWsStatus("connected");
+            if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+            refreshAll();
+        };
+        ws.onmessage = (event) => {
+            try { handleWsMessage(JSON.parse(event.data)); }
+            catch (err) { console.error("Invalid WebSocket message:", err); }
+        };
+        ws.onclose = () => { setWsStatus("disconnected"); scheduleReconnect(); };
+        ws.onerror = () => setWsStatus("disconnected");
+    }
+
+    function scheduleReconnect() {
+        if (!reconnectTimer) {
+            reconnectTimer = setTimeout(() => { reconnectTimer = null; connectWebSocket(); }, 3000);
+        }
+    }
+
+    function setWsStatus(state) {
+        const badge = document.getElementById("ws-status-badge");
+        if (!badge) return;
+        badge.classList.remove("text-bg-success", "text-bg-danger", "text-bg-secondary");
+        const map = {
+            connected: ["text-bg-success", "Live"],
+            disconnected: ["text-bg-danger", "Reconnecting..."],
+            connecting: ["text-bg-secondary", "Connecting..."],
+        };
+        badge.classList.add(map[state][0]);
+        badge.innerHTML = `<i class="bi bi-circle-fill status-dot"></i><span>${map[state][1]}</span>`;
+    }
+
+    function handleWsMessage(payload) {
+        if (payload.type === "command_update") {
+            const c = payload.command;
+            const labels = {
+                ALGO_ON: "Algo ON",
+                ALGO_OFF: "Algo OFF",
+                CLOSE_ALL: "Close All Trades",
+                SET_ALL_SL: "Set All SL",
+                SET_CYCLE_TARGET: "Cycle Target",
+            };
+            const label = labels[c.type] || c.type;
+            const what = `${payload.terminal_name}: ${label}${c.message ? " - " + c.message : ""}`;
+            if (c.status === "executed") showToast("Command executed", what, "success");
+            else if (c.status === "failed") showToast("Command failed", what, "danger");
+            else if (c.status === "expired") showToast("Command expired", what, "warning");
+        }
+        if (payload.type === "ticks") {
+            payload.ticks.forEach((t) => {
+                if (!(t.symbol in livePrices)) return; // not on the watchlist
+                const term = terminals.find((x) => x.id === t.terminal_id);
+                livePrices[t.symbol] = { ...t, live: true, terminal_name: term ? term.name : livePrices[t.symbol].terminal_name };
+            });
+            renderPrices();
+        }
+        if (payload.type === "terminal_update" && payload.terminal) {
+            const idx = terminals.findIndex((t) => t.id === payload.terminal.id);
+            if (idx >= 0) terminals[idx] = payload.terminal; else terminals.push(payload.terminal);
+            renderTerminals();
+            updateTerminalStats();
+            if (payload.event === "disconnected") {
+                showToast("Terminal Disconnected", payload.terminal.name, "danger");
+            } else if (payload.event === "connected") {
+                showToast("Terminal Connected", payload.terminal.name, "success");
+            }
+        }
+    }
+
+    /* ---------- API helper ---------- */
+    async function api(url, options = {}) {
+        const opts = { headers: { "Content-Type": "application/json" }, ...options };
+        const res = await fetch(url, opts);
+        if (!res.ok) {
+            let msg = res.statusText;
+            try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (_) {}
+            throw new Error(msg);
+        }
+        return res.json();
+    }
+
+    async function fetchPrices() {
+        try {
+            const rows = await api("/api/prices");
+            Object.keys(livePrices).forEach((k) => delete livePrices[k]);
+            rows.forEach((t) => { livePrices[t.symbol] = t; });
+            renderPrices();
+        } catch (err) { console.error("Prices failed:", err); }
+    }
+
+    function renderPrices() {
+        const box = document.getElementById("live-prices");
+        const items = Object.values(livePrices).sort((a, b) => a.symbol.localeCompare(b.symbol));
+        if (!items.length) {
+            box.innerHTML = '<div class="col-12 text-secondary small">No symbols yet. Add one above (e.g. XAUUSD).</div>';
+            return;
+        }
+        box.innerHTML = items.map((t) => {
+            const hasPrice = t.bid !== null && t.bid !== undefined;
+            const badge = !hasPrice ? '<span class="badge text-bg-secondary">waiting</span>'
+                : t.live ? '<span class="badge text-bg-success">live</span>' : '<span class="badge text-bg-warning">stale</span>';
+            return `<div class="col-6 col-md-4 col-xl-3"><div class="border border-subtle rounded p-2 h-100 ${hasPrice && !t.live ? "opacity-50" : ""}">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="fw-semibold">${esc(t.symbol)}</span>
+                    <span>${badge} <button class="btn btn-sm btn-link text-danger p-0 ms-1" data-remove-symbol="${esc(t.symbol)}" title="Remove"><i class="bi bi-x-lg"></i></button></span>
+                </div>
+                <div class="fs-5 fw-bold">${hasPrice ? t.bid : "—"}</div>
+                <div class="small text-secondary">${hasPrice ? `Ask ${t.ask} · ${esc(t.terminal_name || "")}` : "Waiting for a connected terminal…"}</div>
+            </div></div>`;
+        }).join("");
+    }
+
+    async function addSymbol(e) {
+        e.preventDefault();
+        const input = document.getElementById("watch-symbol");
+        try {
+            await api("/api/watchlist", { method: "POST", body: JSON.stringify({ symbol: input.value }) });
+            input.value = "";
+            await fetchPrices();
+            showToast("Symbol added", "Terminals will start streaming it within a few seconds", "success");
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    async function removeSymbol(e) {
+        const btn = e.target.closest("[data-remove-symbol]");
+        if (!btn) return;
+        try {
+            await api(`/api/watchlist/${encodeURIComponent(btn.dataset.removeSymbol)}`, { method: "DELETE" });
+            await fetchPrices();
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    /* ---------- Summary ---------- */
+    function formatSigned(val, currency = "") {
+        const n = Number(val || 0);
+        const sign = n > 0 ? "+" : n < 0 ? "-" : "";
+        const cur = currency ? ` ${esc(currency)}` : "";
+        return `${sign}${Math.abs(n).toFixed(2)}${cur}`;
+    }
+
+    function pnlClass(val) {
+        const n = Number(val || 0);
+        if (n > 0) return "pnl-pos";
+        if (n < 0) return "pnl-neg";
+        return "pnl-zero";
+    }
+
+    function renderOverviewMetric(id, val) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = formatSigned(val);
+        el.classList.remove("pnl-pos", "pnl-neg", "pnl-zero");
+        el.classList.add(pnlClass(val));
+    }
+
+    async function fetchDashboardSummary() {
+        try {
+            const data = await api("/api/dashboard/summary");
+            setText("stat-connected", data.connected_terminals);
+            setText("stat-total-terminals", data.total_terminals);
+            setText("stat-algo-active", data.algo_enabled_count);
+            setText("stat-active-alerts", data.active_alerts);
+            setText("stat-triggered-alerts", data.triggered_alerts_today);
+            renderOverviewMetric("stat-total-floating", data.total_floating_pnl);
+            renderOverviewMetric("stat-total-sl-risk", data.total_sl_risk);
+        } catch (err) { console.error("Summary failed:", err); }
+    }
+
+    function updateTerminalStats() {
+        const connected = terminals.filter((t) => t.is_connected);
+        setText("stat-total-terminals", terminals.length);
+        setText("stat-connected", connected.length);
+        setText("stat-algo-active", connected.filter((t) => t.algo_enabled).length);
+        const totalFloat = connected.reduce((acc, t) => acc + Number(t.floating_pnl || 0), 0);
+        const totalRisk = connected.reduce((acc, t) => acc + Number(t.sl_risk || 0), 0);
+        renderOverviewMetric("stat-total-floating", totalFloat);
+        renderOverviewMetric("stat-total-sl-risk", totalRisk);
+    }
+
+    /* ---------- Terminals ---------- */
+    async function fetchTerminals() {
+        try {
+            terminals = await api("/api/terminals");
+            renderTerminals();
+        } catch (err) { console.error("Terminals failed:", err); }
+    }
+
+    function esc(s) {
+        const d = document.createElement("div");
+        d.textContent = s ?? "";
+        return d.innerHTML;
+    }
+
+    function timeAgo(iso) {
+        if (!iso) return "Never";
+        const sec = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+        if (sec < 60) return `${sec}s ago`;
+        if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+        if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+        return `${Math.floor(sec / 86400)}d ago`;
+    }
+
+    function renderTerminals() {
+        const list = document.getElementById("terminals-list");
+        if (!list) return;
+        // Preserve any SL inputs currently being typed by the user on mobile/desktop
+        const savedSl = {};
+        const savedTarget = {};
+        list.querySelectorAll("[data-target-input]").forEach((inp) => {
+            if (inp.value) savedTarget[inp.dataset.targetInput] = inp.value;
+        });
+        list.querySelectorAll("[data-sl-input]").forEach((inp) => {
+            if (inp.value) savedSl[inp.dataset.slInput] = inp.value;
+        });
+
+        if (!terminals.length) {
+            list.innerHTML = `<div class="col-12 text-center py-4 text-secondary">
+                <i class="bi bi-plug fs-4 d-block mb-1"></i>
+                No MT5 terminals registered yet. Click <strong>Register</strong> to add one.</div>`;
+            return;
+        }
+        list.innerHTML = terminals.map((t) => {
+            const conn = t.is_connected
+                ? '<span class="badge text-bg-success"><i class="bi bi-circle-fill status-dot me-1"></i>Connected</span>'
+                : '<span class="badge text-bg-danger"><i class="bi bi-circle-fill status-dot me-1"></i>Offline</span>';
+            const algo = !t.is_connected
+                ? '<span class="badge text-bg-secondary">Algo ?</span>'
+                : t.algo_enabled ? '<span class="badge text-bg-success">Algo ON</span>' : '<span class="badge text-bg-warning">Algo OFF</span>';
+            const cur = t.currency || "";
+            const floating = t.floating_pnl !== undefined && t.floating_pnl !== null
+                ? Number(t.floating_pnl)
+                : (Number(t.equity || 0) - Number(t.balance || 0));
+            const slRisk = Number(t.sl_risk || 0);
+            const openPos = Number(t.open_positions || 0);
+            const noSl = Number(t.no_sl_positions || 0);
+            const dis = t.is_connected ? "" : "disabled";
+
+            const acctLine = t.account_login
+                ? `<div class="small text-secondary">${esc(t.account_name)} (#${esc(t.account_login)}) · ${esc(t.broker)}</div>
+                   <div class="small text-secondary">Bal: <strong class="text-light">${Number(t.balance).toFixed(2)} ${esc(cur)}</strong> · Eq: <strong class="text-light">${Number(t.equity).toFixed(2)}</strong> · ${timeAgo(t.last_heartbeat)}</div>`
+                : `<div class="small text-secondary">Waiting for EA heartbeat…</div>`;
+
+            const noSlBadge = noSl > 0
+                ? `<span class="badge text-bg-warning ms-1" title="Open trades without SL">${noSl} no SL</span>`
+                : "";
+
+            return `<div class="col-12 col-xl-6">
+                <div class="terminal-card ${t.is_connected ? "is-online" : "is-offline"} h-100 d-flex flex-column justify-content-between gap-3">
+                    <div>
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                            <div>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <span class="fs-6 fw-bold">${esc(t.name)}</span>
+                                    ${conn}
+                                    ${algo}
+                                </div>
+                                ${acctLine}
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button class="btn btn-sm btn-outline-secondary" data-action="edit" data-id="${t.id}" title="Edit"><i class="bi bi-pencil"></i></button>
+                                <button class="btn btn-sm btn-outline-info" data-action="token" data-id="${t.id}" title="New token"><i class="bi bi-key"></i></button>
+                                <button class="btn btn-sm btn-outline-danger" data-action="delete" data-id="${t.id}" title="Delete"><i class="bi bi-trash"></i></button>
+                            </div>
+                        </div>
+
+                        <div class="row g-2">
+                            <div class="col-6">
+                                <div class="metric-box h-100">
+                                    <div class="metric-label d-flex justify-content-between">
+                                        <span>Floating P&amp;L</span>
+                                        <span class="badge text-bg-dark border border-subtle">${openPos} open</span>
+                                    </div>
+                                    <div class="fs-4 fw-bold ${pnlClass(floating)}">${formatSigned(floating, cur)}</div>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="metric-box h-100">
+                                    <div class="metric-label">SL Risk (If Hit) ${noSlBadge}</div>
+                                    <div class="fs-4 fw-bold ${pnlClass(slRisk)}">${formatSigned(slRisk, cur)}</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-column gap-2">
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-success touch-btn flex-fill" data-action="algo-on" data-id="${t.id}" ${dis}>
+                                <i class="bi bi-play-fill me-1"></i>Algo ON
+                            </button>
+                            <button class="btn btn-warning touch-btn flex-fill" data-action="algo-off" data-id="${t.id}" ${dis}>
+                                <i class="bi bi-stop-fill me-1"></i>Algo OFF
+                            </button>
+                            <button class="btn btn-danger touch-btn flex-fill" data-action="close-all" data-id="${t.id}" ${dis}>
+                                <i class="bi bi-x-octagon me-1"></i>Close All
+                            </button>
+                        </div>
+                        <div class="input-group">
+                            <input type="number" step="any" inputmode="decimal" class="form-control form-control-dark"
+                                   data-sl-input="${t.id}" value="${esc(savedSl[t.id] || "")}"
+                                   placeholder="SL price for all trades (0 = clear)" ${dis}>
+                            <button class="btn btn-outline-danger touch-btn px-3" type="button" data-action="set-sl" data-id="${t.id}" ${dis}>
+                                <i class="bi bi-shield-check me-1"></i>Set All SL
+                            </button>
+                        </div>
+                        <div class="input-group">
+                            <input type="number" step="any" inputmode="decimal" class="form-control form-control-dark"
+                                   data-target-input="${t.id}" value="${esc(savedTarget[t.id] || "")}"
+                                   placeholder="Cycle target price (0 = clear)" ${dis}>
+                            <button class="btn btn-outline-success touch-btn px-3" type="button" data-action="set-target" data-id="${t.id}" ${dis}>
+                                <i class="bi bi-bullseye me-1"></i>Set Target
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+        }).join("");
+    }
+
+    async function onTerminalAction(e) {
+        const btn = e.target.closest("[data-action]");
+        if (!btn) return;
+        const id = Number(btn.dataset.id);
+        const t = terminals.find((x) => x.id === id);
+        try {
+            if (btn.dataset.action === "delete") {
+                if (!confirm(`Delete terminal "${t.name}"?`)) return;
+                await api(`/api/terminals/${id}`, { method: "DELETE" });
+                showToast("Deleted", t.name, "secondary");
+            } else if (btn.dataset.action === "edit") {
+                openTerminalModal(t);
+                return;
+            } else if (btn.dataset.action === "algo-on" || btn.dataset.action === "algo-off") {
+                const enabled = btn.dataset.action === "algo-on";
+                const r = await api(`/api/terminals/${id}/algo`, { method: "POST", body: JSON.stringify({ enabled }) });
+                showToast("Algo command", algoStatusText(r.status, t.name, enabled), r.status === "already" ? "info" : "primary");
+            } else if (btn.dataset.action === "close-all") {
+                if (!confirm(`CLOSE ALL open trades on "${t.name}"?`)) return;
+                const r = await api(`/api/terminals/${id}/close-all`, { method: "POST" });
+                showToast("Close All", `${t.name}: ${r.status} — waiting for EA…`, "danger");
+            } else if (btn.dataset.action === "set-sl") {
+                const input = document.querySelector(`[data-sl-input="${id}"]`);
+                const raw = input ? input.value.trim() : "";
+                if (raw === "" || isNaN(Number(raw)) || Number(raw) < 0) {
+                    showToast("Invalid SL", "Enter a valid SL price (or 0 to clear SL)", "warning");
+                    return;
+                }
+                const sl = Number(raw);
+                const msg = sl === 0
+                    ? `Clear SL on ALL open trades in "${t.name}"?`
+                    : `Set SL to ${sl} on ALL open trades in "${t.name}"?`;
+                if (!confirm(msg)) return;
+                const r = await api(`/api/terminals/${id}/set-sl`, { method: "POST", body: JSON.stringify({ sl }) });
+                if (input) input.value = "";
+                showToast("Set All SL", `${t.name}: ${r.status} (SL=${sl})`, "primary");
+            } else if (btn.dataset.action === "set-target") {
+                const input = document.querySelector(`[data-target-input="${id}"]`);
+                const raw = input ? input.value.trim() : "";
+                if (raw === "" || isNaN(Number(raw)) || Number(raw) < 0) {
+                    showToast("Invalid price", "Enter a valid target price (or 0 to clear)", "warning");
+                    return;
+                }
+                const price = Number(raw);
+                const r = await api(`/api/terminals/${id}/cycle-target`, { method: "POST", body: JSON.stringify({ price }) });
+                if (input) input.value = "";
+                showToast("Cycle Target", `${t.name}: ${r.status} (${price === 0 ? "clear" : price})`, "success");
+            } else if (btn.dataset.action === "token") {
+                if (!confirm("Generate a new token? The EA must be updated with it.")) return;
+                const r = await api(`/api/terminals/${id}/regenerate-token`, { method: "POST" });
+                prompt("New token (copy it into the EA):", r.token);
+            }
+            await refreshAll();
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    function algoStatusText(status, name, enabled) {
+        const word = enabled ? "ON" : "OFF";
+        return {
+            queued: `${name}: Algo ${word} sent, waiting for EA confirmation…`,
+            duplicate: `${name}: Algo ${word} already in progress`,
+            already: `${name}: Algo already ${word}`,
+            disconnected: `${name}: disconnected, skipped`,
+        }[status] || status;
+    }
+
+    let editingId = null;
+
+    function openTerminalModal(t) {
+        editingId = t ? t.id : null;
+        document.getElementById("terminal-modal-title").textContent = t ? "Edit Terminal" : "Register MT5 Terminal";
+        document.getElementById("terminal-submit").textContent = t ? "Save" : "Register";
+        document.getElementById("terminal-name").value = t ? t.name : "";
+        document.getElementById("terminal-path").value = t ? t.path : "";
+        bootstrap.Modal.getOrCreateInstance(document.getElementById("terminalModal")).show();
+    }
+
+    async function masterAlgo(enabled) {
+        if (!confirm(`Turn Algo ${enabled ? "ON" : "OFF"} for ALL connected terminals?`)) return;
+        try {
+            const r = await api("/api/algo/master", { method: "POST", body: JSON.stringify({ enabled }) });
+            const s = r.summary;
+            const parts = Object.entries(s).map(([k, v]) => `${v} ${k}`).join(", ");
+            showToast("Master Algo " + (enabled ? "ON" : "OFF"), parts || "no terminals", "primary");
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    async function masterCloseAll() {
+        if (!confirm("EMERGENCY: Close ALL open trades on ALL connected terminals?")) return;
+        try {
+            const r = await api("/api/trades/close-all", { method: "POST" });
+            const parts = Object.entries(r.summary).map(([k, v]) => `${v} ${k}`).join(", ");
+            showToast("Master Close All", parts || "no terminals", "danger");
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    /* ---------- Handlers ---------- */
+    function bindHandlers() {
+        document.getElementById("terminals-list")?.addEventListener("click", onTerminalAction);
+
+        document.getElementById("watch-form").addEventListener("submit", addSymbol);
+        document.getElementById("live-prices").addEventListener("click", removeSymbol);
+        document.getElementById("btn-master-on").addEventListener("click", () => masterAlgo(true));
+        document.getElementById("btn-master-off").addEventListener("click", () => masterAlgo(false));
+        document.getElementById("btn-master-close-all")?.addEventListener("click", masterCloseAll);
+        document.getElementById("btn-add-terminal")?.addEventListener("click", () => openTerminalModal(null));
+
+        const modalEl = document.getElementById("terminalModal");
+        modalEl.addEventListener("hidden.bs.modal", () => {
+            document.getElementById("terminal-form").classList.remove("d-none");
+            document.getElementById("token-result").classList.add("d-none");
+            document.getElementById("terminal-name").value = "";
+            document.getElementById("terminal-path").value = "";
+            editingId = null;
+        });
+
+        document.getElementById("terminal-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const name = document.getElementById("terminal-name").value.trim();
+            const path = document.getElementById("terminal-path").value.trim();
+            try {
+                if (editingId) {
+                    await api(`/api/terminals/${editingId}`, { method: "PUT", body: JSON.stringify({ name, path }) });
+                    bootstrap.Modal.getInstance(modalEl).hide();
+                    showToast("Saved", name, "success");
+                } else {
+                    const t = await api("/api/terminals", { method: "POST", body: JSON.stringify({ name, path }) });
+                    document.getElementById("token-value").value = t.token;
+                    document.getElementById("terminal-form").classList.add("d-none");
+                    document.getElementById("token-result").classList.remove("d-none");
+                }
+                await refreshAll();
+            } catch (err) { showToast("Error", err.message, "danger"); }
+        });
+
+        document.getElementById("btn-copy-token").addEventListener("click", () => {
+            const input = document.getElementById("token-value");
+            input.select();
+            navigator.clipboard?.writeText(input.value);
+            showToast("Copied", "Token copied to clipboard", "success");
+        });
+
+        const form = document.getElementById("price-alert-form");
+        if (form) {
+            form.addEventListener("submit", (e) => {
+                e.preventDefault();
+                showToast("Upcoming Feature", "Price Alert creation will be activated in Phase 5.", "info");
+            });
+        }
+        document.querySelectorAll("[data-phase]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                showToast("Upcoming Feature", `This control will be wired in Phase ${btn.dataset.phase}.`, "info");
+            });
+        });
+    }
+
+    function setText(id, value) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = value;
+    }
+
+    function showToast(title, message, variant = "primary") {
+        const container = document.getElementById("toast-container");
+        if (!container) return;
+        const toastEl = document.createElement("div");
+        toastEl.className = `toast align-items-center text-bg-${variant} border-0`;
+        toastEl.setAttribute("role", "alert");
+        toastEl.innerHTML = `<div class="d-flex"><div class="toast-body"><strong>${esc(title)}:</strong> ${esc(message)}</div>
+            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
+        container.appendChild(toastEl);
+        new bootstrap.Toast(toastEl, { delay: 3500 }).show();
+        toastEl.addEventListener("hidden.bs.toast", () => toastEl.remove());
+    }
+
+    return { init, showToast };
+})();
+
+document.addEventListener("DOMContentLoaded", DashboardApp.init);
