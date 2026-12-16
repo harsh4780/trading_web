@@ -221,24 +221,26 @@ void MarkOnline(bool ok)
   }
 
 //+------------------------------------------------------------------+
-//| Calculate open positions count, no-SL count, and total SL risk   |
+//| Calculate open positions count, no-SL count, SL risk, and trend  |
 //+------------------------------------------------------------------+
-void CalcOpenRisk(int &openCount, int &noSlCount, double &slRisk)
+void CalcOpenRisk(int &openCount, int &noSlCount, double &slRisk, string &trend)
   {
    openCount = PositionsTotal();
    noSlCount = 0;
    slRisk    = 0.0;
+   int buys = 0, sells = 0;
    for(int i = 0; i < openCount; i++)
      {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PositionSelectByTicket(ticket)) continue;
+      ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      if(ptype == POSITION_TYPE_BUY) buys++; else sells++;
       double sl = PositionGetDouble(POSITION_SL);
       if(sl <= 0.0)
         {
          noSlCount++;
          continue;
         }
-      ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
       ENUM_ORDER_TYPE    otype = (ptype == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
       string sym       = PositionGetString(POSITION_SYMBOL);
       double vol       = PositionGetDouble(POSITION_VOLUME);
@@ -247,6 +249,17 @@ void CalcOpenRisk(int &openCount, int &noSlCount, double &slRisk)
       if(OrderCalcProfit(otype, sym, vol, openPrice, sl, profitAtSl))
          slRisk += profitAtSl + PositionGetDouble(POSITION_SWAP);
      }
+   // Active trade side takes priority; when flat, fall back to Supertrend EA's CGEA_TREND global variable
+   if(buys > 0 && sells == 0)      trend = "BUY";
+   else if(sells > 0 && buys == 0) trend = "SELL";
+   else if(buys > 0 && sells > 0)  trend = "MIXED";
+   else if(GlobalVariableCheck("CGEA_TREND"))
+     {
+      double tv = GlobalVariableGet("CGEA_TREND");
+      trend = (tv > 0.5) ? "BUY" : (tv < -0.5 ? "SELL" : "");
+     }
+   else
+      trend = "";
   }
 
 //+------------------------------------------------------------------+
@@ -259,12 +272,13 @@ void SendHeartbeat()
 
    int openCount = 0, noSlCount = 0;
    double slRisk = 0.0;
-   CalcOpenRisk(openCount, noSlCount, slRisk);
+   string trend = "";
+   CalcOpenRisk(openCount, noSlCount, slRisk, trend);
 
    string body = StringFormat(
       "{\"account_login\":\"%I64d\",\"account_name\":\"%s\",\"broker\":\"%s\",\"server\":\"%s\","
       "\"currency\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"floating_pnl\":%.2f,"
-      "\"sl_risk\":%.2f,\"open_positions\":%d,\"no_sl_positions\":%d,\"algo_enabled\":%s}",
+      "\"sl_risk\":%.2f,\"open_positions\":%d,\"no_sl_positions\":%d,\"trend\":\"%s\",\"algo_enabled\":%s}",
       AccountInfoInteger(ACCOUNT_LOGIN),
       JsonEscape(AccountInfoString(ACCOUNT_NAME)),
       JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
@@ -276,6 +290,7 @@ void SendHeartbeat()
       slRisk,
       openCount,
       noSlCount,
+      trend,
       AlgoEnabled() ? "true" : "false");
 
    string resp;

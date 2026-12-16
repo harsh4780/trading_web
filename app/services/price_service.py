@@ -20,9 +20,14 @@ def normalize(symbol: str) -> str:
 
 # ---------------- Watchlist ----------------
 def get_watch_symbols() -> List[str]:
-    """Symbols EAs must stream. Phase 5 also adds symbols of active alerts."""
+    """Symbols EAs must stream: watchlist union symbols of active price alerts."""
     with get_db_connection() as conn:
-        rows = conn.execute("SELECT symbol FROM watchlist ORDER BY symbol").fetchall()
+        rows = conn.execute(
+            """SELECT symbol FROM watchlist
+               UNION
+               SELECT symbol FROM price_alerts WHERE status = 'active'
+               ORDER BY symbol"""
+        ).fetchall()
     return [r["symbol"] for r in rows]
 
 

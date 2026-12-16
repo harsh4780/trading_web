@@ -72,6 +72,7 @@ def init_db() -> None:
             ("sl_risk", "REAL DEFAULT 0"),
             ("open_positions", "INTEGER DEFAULT 0"),
             ("no_sl_positions", "INTEGER DEFAULT 0"),
+            ("trend", "TEXT DEFAULT ''"),
         ]:
             if col not in cols:
                 conn.execute(f"ALTER TABLE terminals ADD COLUMN {col} {ddl}")
@@ -91,6 +92,50 @@ def init_db() -> None:
             for s in settings.watch_symbols.split(","):
                 if s.strip():
                     conn.execute("INSERT OR IGNORE INTO watchlist (symbol) VALUES (?)", (s.strip().upper(),))
+        # Phase 5: price alerts & triggered history
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS price_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                condition TEXT NOT NULL,
+                target_price REAL NOT NULL,
+                notify TEXT NOT NULL DEFAULT 'both',
+                status TEXT NOT NULL DEFAULT 'active',
+                triggered_price REAL,
+                triggered_at TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS alert_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                alert_id INTEGER,
+                symbol TEXT NOT NULL,
+                condition TEXT NOT NULL,
+                target_price REAL NOT NULL,
+                triggered_price REAL NOT NULL,
+                notify TEXT NOT NULL,
+                triggered_at TEXT NOT NULL
+            );
+            """
+        )
+        # Event log: errors / failed commands / disconnects, kept for cross-checking
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS event_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                level TEXT NOT NULL,
+                source TEXT NOT NULL,
+                terminal_id INTEGER,
+                terminal_name TEXT DEFAULT '',
+                message TEXT DEFAULT ''
+            );
+            """
+        )
         conn.commit()
 
 

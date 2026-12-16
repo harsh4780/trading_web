@@ -1,6 +1,7 @@
 """FastAPI application entry point for MT5 Algo Manager & Price Alert Dashboard."""
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,18 +14,26 @@ from fastapi.templating import Jinja2Templates
 from app.auth import verify_dashboard_user
 from app.config import settings
 from app.database import init_db
-from app.routers import algo, mt5, prices, terminals
-from app.services import terminal_service
+from app.routers import alerts, algo, logs, mt5, prices, telegram, terminals
+from app.services import alert_service, telegram_service, terminal_service
 from app.services.monitor import monitor_loop
 from app.services.ws_manager import ws_manager
 
 APP_DIR = Path(__file__).resolve().parent
+logger = logging.getLogger("uvicorn.error")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Initialize database and background services on startup."""
     init_db()
+    tg = telegram_service.status()
+    if tg["active"]:
+        logger.info("Telegram notifications: ENABLED (chat_id=%s)", tg["chat_id"])
+    elif tg["configured"]:
+        logger.warning("Telegram notifications: DISABLED (set TELEGRAM_ENABLED=true in .env)")
+    else:
+        logger.info("Telegram notifications: NOT CONFIGURED")
     task = asyncio.create_task(monitor_loop())
     try:
         yield
@@ -42,6 +51,9 @@ app.include_router(terminals.router)
 app.include_router(algo.router)
 app.include_router(mt5.router)
 app.include_router(prices.router)
+app.include_router(alerts.router)
+app.include_router(telegram.router)
+app.include_router(logs.router)
 
 # Mount static assets and Jinja2 templates
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
@@ -71,21 +83,21 @@ async def health_check():
     return {
         "status": "ok",
         "app": settings.app_name,
-        "phase": 4,
+        "phase": 6,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
 @app.get("/api/dashboard/summary")
 async def dashboard_summary(_: str = Depends(verify_dashboard_user)):
-    """Return initial overview metrics (expanded with live DB data in Phases 2-6)."""
+    """Return live overview metrics."""
     return {
         **terminal_service.summary_counts(),
-        "active_alerts": 0,
-        "triggered_alerts_today": 0,
+        **alert_service.summary_counts(),
         "telegram_configured": bool(
             settings.telegram_bot_token and settings.telegram_chat_id
         ),
+        "telegram_enabled": settings.telegram_enabled,
         "server_time": datetime.now(timezone.utc).isoformat(),
     }
 

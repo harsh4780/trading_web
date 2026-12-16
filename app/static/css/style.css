@@ -168,6 +168,10 @@ body {
     color: var(--text-secondary) !important;
 }
 
+.terminal-card .input-group .form-control {
+    min-width: 0;
+}
+
 .touch-btn {
     min-height: 40px;
     display: inline-flex;
@@ -211,6 +215,9 @@ body {
 }
 
 @media (max-width: 767.98px) {
+    .terminal-card .form-control {
+        font-size: 16px; /* prevents iOS zoom-on-focus that shifts the input */
+    }
     body {
         padding-bottom: 72px;
     }

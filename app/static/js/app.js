@@ -6,11 +6,13 @@ const DashboardApp = (() => {
     let ws = null;
     let reconnectTimer = null;
     let terminals = [];
+    let alerts = [];
     const livePrices = {};
 
     function init() {
         connectWebSocket();
         refreshAll();
+        loadTelegram();
         bindHandlers();
         // Re-render every 5s so "last heartbeat" stays fresh and stale terminals flip
         setInterval(refreshAll, 5000);
@@ -20,6 +22,202 @@ const DashboardApp = (() => {
         fetchDashboardSummary();
         fetchTerminals();
         fetchPrices();
+        fetchAlerts();
+        fetchAlertHistory();
+        loadLogs();
+    }
+
+    /* ---------- Price Alerts ---------- */
+    function playAlertBeep() {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.value = 880;
+            gain.gain.value = 0.12;
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.25);
+        } catch (_) {}
+    }
+
+    async function fetchAlerts() {
+        try {
+            alerts = await api("/api/alerts");
+            renderAlerts();
+        } catch (err) { console.error("Alerts failed:", err); }
+    }
+
+    function renderAlerts() {
+        const body = document.getElementById("alerts-table-body");
+        if (!body) return;
+        if (!alerts.length) {
+            body.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-secondary">
+                <i class="bi bi-bell-slash fs-4 d-block mb-1"></i>
+                No price alerts created yet. Add one on the left to monitor live MT5 ticks.</td></tr>`;
+            return;
+        }
+        const statusBadge = {
+            active: '<span class="badge text-bg-success">Active</span>',
+            triggered: '<span class="badge text-bg-warning">Triggered</span>',
+            disabled: '<span class="badge text-bg-secondary">Paused</span>',
+        };
+        const notifyLabel = { both: "Web + TG", website: "Web", telegram: "Telegram" };
+        body.innerHTML = alerts.map((a) => {
+            const cond = a.condition === "above"
+                ? '<span class="badge text-bg-success-subtle text-success border border-success-subtle">Above &gt;=</span>'
+                : '<span class="badge text-bg-danger-subtle text-danger border border-danger-subtle">Below &lt;=</span>';
+            const live = a.live_price !== null && a.live_price !== undefined ? a.live_price : "—";
+            const toggleIcon = a.status === "active" ? "bi-pause-fill" : "bi-arrow-repeat";
+            const toggleTitle = a.status === "active" ? "Pause alert" : "Re-arm alert";
+            return `<tr>
+                <td class="fw-semibold">${esc(a.symbol)}</td>
+                <td>${cond}</td>
+                <td class="fw-semibold">${a.target_price}</td>
+                <td class="text-info">${live}</td>
+                <td class="small text-secondary">${notifyLabel[a.notify] || esc(a.notify)}</td>
+                <td>${statusBadge[a.status] || esc(a.status)}</td>
+                <td class="text-end text-nowrap">
+                    <button class="btn btn-sm btn-outline-warning" data-alert-action="toggle" data-id="${a.id}" title="${toggleTitle}"><i class="bi ${toggleIcon}"></i></button>
+                    <button class="btn btn-sm btn-outline-danger" data-alert-action="delete" data-id="${a.id}" title="Delete"><i class="bi bi-trash"></i></button>
+                </td></tr>`;
+        }).join("");
+    }
+
+    async function createAlert(e) {
+        e.preventDefault();
+        const symbol = document.getElementById("alert-symbol").value.trim().toUpperCase();
+        const target_price = Number(document.getElementById("alert-price").value);
+        const condition = document.getElementById("alert-condition").value;
+        const notify = document.getElementById("alert-notify").value;
+        try {
+            await api("/api/alerts", {
+                method: "POST",
+                body: JSON.stringify({ symbol, condition, target_price, notify }),
+            });
+            document.getElementById("alert-price").value = "";
+            await fetchAlerts();
+            await fetchDashboardSummary();
+            showToast("Alert added", `${symbol} ${condition === "above" ? ">=" : "<="} ${target_price}`, "success");
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    async function onAlertAction(e) {
+        const btn = e.target.closest("[data-alert-action]");
+        if (!btn) return;
+        const id = Number(btn.dataset.id);
+        try {
+            if (btn.dataset.alertAction === "toggle") {
+                const updated = await api(`/api/alerts/${id}/toggle`, { method: "POST" });
+                showToast("Alert updated", `${updated.symbol} is now ${updated.status}`, "info");
+            } else if (btn.dataset.alertAction === "delete") {
+                await api(`/api/alerts/${id}`, { method: "DELETE" });
+                showToast("Alert deleted", "Removed from watchlist", "secondary");
+            }
+            await fetchAlerts();
+            await fetchDashboardSummary();
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    async function fetchAlertHistory() {
+        const body = document.getElementById("history-table-body");
+        if (!body) return;
+        try {
+            const rows = await api("/api/alerts/history?limit=50");
+            if (!rows.length) {
+                body.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-secondary">No triggered alerts recorded yet.</td></tr>';
+                return;
+            }
+            body.innerHTML = rows.map((r) => {
+                const cond = r.condition === "above" ? ">=" : "<=";
+                const t = new Date(r.triggered_at).toLocaleString();
+                return `<tr>
+                    <td class="small text-nowrap">${esc(t)}</td>
+                    <td class="fw-semibold">${esc(r.symbol)}</td>
+                    <td>${cond} ${r.target_price}</td>
+                    <td class="text-warning fw-semibold">${r.triggered_price}</td>
+                    <td class="small text-secondary">${esc(r.notify)}</td></tr>`;
+            }).join("");
+        } catch (err) { console.error("Alert history failed:", err); }
+    }
+
+    async function clearAlertHistory() {
+        if (!confirm("Clear triggered alert history?")) return;
+        try {
+            await api("/api/alerts/history", { method: "DELETE" });
+            await fetchAlertHistory();
+            await fetchDashboardSummary();
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    /* ---------- Event log ---------- */
+    async function loadLogs() {
+        const body = document.getElementById("log-table-body");
+        if (!body) return;
+        try {
+            const level = document.getElementById("log-level").value;
+            const rows = await api(`/api/logs?limit=100${level ? "&level=" + level : ""}`);
+            if (!rows.length) {
+                body.innerHTML = '<tr><td colspan="4" class="text-center py-3 text-secondary">No events yet.</td></tr>';
+                return;
+            }
+            const badge = { error: "danger", warning: "warning", info: "secondary" };
+            body.innerHTML = rows.map((r) => {
+                const t = new Date(r.created_at.replace(" ", "T") + "Z");
+                return `<tr>
+                    <td class="small text-nowrap">${t.toLocaleString()}</td>
+                    <td><span class="badge text-bg-${badge[r.level] || "secondary"}">${esc(r.level)}</span></td>
+                    <td class="small">${esc(r.terminal_name || "-")}</td>
+                    <td class="small">${esc(r.message)}</td></tr>`;
+            }).join("");
+        } catch (err) { console.error("Logs failed:", err); }
+    }
+
+    async function clearLogs() {
+        if (!confirm("Delete the whole event log?")) return;
+        try { await api("/api/logs", { method: "DELETE" }); await loadLogs(); }
+        catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    /* ---------- Telegram ---------- */
+    const TG_PREFS = { notify_price: "tg-notify-price", notify_disconnect: "tg-notify-disconnect", notify_algo: "tg-notify-algo" };
+
+    async function loadTelegram() {
+        try {
+            const s = await api("/api/telegram");
+            Object.entries(TG_PREFS).forEach(([k, id]) => {
+                const el = document.getElementById(id);
+                if (el) el.checked = !!s.prefs[k];
+            });
+            const badge = document.getElementById("telegram-status-badge");
+            if (badge) {
+                badge.className = "badge " + (s.active ? "text-bg-success" : s.configured ? "text-bg-warning" : "text-bg-secondary");
+                badge.textContent = s.active ? "Enabled" : s.configured ? "Set TELEGRAM_ENABLED=true" : "Not Configured";
+            }
+            const info = document.getElementById("tg-chat-info");
+            if (info) info.textContent = s.configured ? `Chat ID: ${s.chat_id}` : "Add your bot token and chat id to .env, then restart the server.";
+        } catch (err) { console.error("Telegram status failed:", err); }
+    }
+
+    async function saveTelegram() {
+        const body = {};
+        Object.entries(TG_PREFS).forEach(([k, id]) => { body[k] = document.getElementById(id).checked; });
+        try {
+            await api("/api/telegram/prefs", { method: "PUT", body: JSON.stringify(body) });
+            showToast("Saved", "Telegram preferences saved", "success");
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
+    async function testTelegram() {
+        try {
+            const r = await api("/api/telegram/test", { method: "POST" });
+            if (r.ok) showToast("Telegram", "Test message sent - check your Telegram", "success");
+            else showToast("Telegram failed", r.error || "unknown error", "danger");
+        } catch (err) { showToast("Error", err.message, "danger"); }
     }
 
     /* ---------- WebSocket ---------- */
@@ -76,13 +274,30 @@ const DashboardApp = (() => {
             else if (c.status === "failed") showToast("Command failed", what, "danger");
             else if (c.status === "expired") showToast("Command expired", what, "warning");
         }
+        if (payload.type === "price_alert_triggered" && payload.alert) {
+            const a = payload.alert;
+            const cond = a.condition === "above" ? ">=" : "<=";
+            if (a.notify !== "telegram") {
+                showToast("🔔 Price Alert Hit!", `${a.symbol} ${cond} ${a.target_price} (at ${a.triggered_price})`, "warning");
+                playAlertBeep();
+            }
+            fetchAlerts();
+            fetchAlertHistory();
+            fetchDashboardSummary();
+            loadLogs();
+        }
         if (payload.type === "ticks") {
             payload.ticks.forEach((t) => {
-                if (!(t.symbol in livePrices)) return; // not on the watchlist
-                const term = terminals.find((x) => x.id === t.terminal_id);
-                livePrices[t.symbol] = { ...t, live: true, terminal_name: term ? term.name : livePrices[t.symbol].terminal_name };
+                if (t.symbol in livePrices) {
+                    const term = terminals.find((x) => x.id === t.terminal_id);
+                    livePrices[t.symbol] = { ...t, live: true, terminal_name: term ? term.name : livePrices[t.symbol].terminal_name };
+                }
+                alerts.forEach((a) => {
+                    if (a.symbol === t.symbol) a.live_price = t.bid;
+                });
             });
             renderPrices();
+            renderAlerts();
         }
         if (payload.type === "terminal_update" && payload.terminal) {
             const idx = terminals.findIndex((t) => t.id === payload.terminal.id);
@@ -230,7 +445,18 @@ const DashboardApp = (() => {
         return `${Math.floor(sec / 86400)}d ago`;
     }
 
+    let renderPending = false;
+
+    function typingInTerminalCard() {
+        const a = document.activeElement;
+        return !!(a && a.matches && a.matches("[data-sl-input], [data-target-input]"));
+    }
+
     function renderTerminals() {
+        // Never rebuild the cards while the user is typing a SL / target price:
+        // a re-render would drop focus and eat the keystrokes.
+        if (typingInTerminalCard()) { renderPending = true; return; }
+        renderPending = false;
         const list = document.getElementById("terminals-list");
         if (!list) return;
         // Preserve any SL inputs currently being typed by the user on mobile/desktop
@@ -256,6 +482,12 @@ const DashboardApp = (() => {
             const algo = !t.is_connected
                 ? '<span class="badge text-bg-secondary">Algo ?</span>'
                 : t.algo_enabled ? '<span class="badge text-bg-success">Algo ON</span>' : '<span class="badge text-bg-warning">Algo OFF</span>';
+            const tr = (t.trend || "").toUpperCase();
+            const trendBadge = !t.is_connected ? ""
+                : tr === "BUY" ? '<span class="badge text-bg-success"><i class="bi bi-graph-up-arrow me-1"></i>BUY Side</span>'
+                : tr === "SELL" ? '<span class="badge text-bg-danger"><i class="bi bi-graph-down-arrow me-1"></i>SELL Side</span>'
+                : tr === "MIXED" ? '<span class="badge text-bg-warning">BUY/SELL</span>'
+                : '<span class="badge text-bg-secondary">FLAT</span>';
             const cur = t.currency || "";
             const floating = t.floating_pnl !== undefined && t.floating_pnl !== null
                 ? Number(t.floating_pnl)
@@ -283,6 +515,7 @@ const DashboardApp = (() => {
                                     <span class="fs-6 fw-bold">${esc(t.name)}</span>
                                     ${conn}
                                     ${algo}
+                                    ${trendBadge}
                                 </div>
                                 ${acctLine}
                             </div>
@@ -445,6 +678,12 @@ const DashboardApp = (() => {
     /* ---------- Handlers ---------- */
     function bindHandlers() {
         document.getElementById("terminals-list")?.addEventListener("click", onTerminalAction);
+        document.getElementById("terminals-list")?.addEventListener("focusout", () => {
+            setTimeout(() => { if (renderPending && !typingInTerminalCard()) renderTerminals(); }, 150);
+        });
+        document.getElementById("btn-log-refresh")?.addEventListener("click", loadLogs);
+        document.getElementById("btn-log-clear")?.addEventListener("click", clearLogs);
+        document.getElementById("log-level")?.addEventListener("change", loadLogs);
 
         document.getElementById("watch-form").addEventListener("submit", addSymbol);
         document.getElementById("live-prices").addEventListener("click", removeSymbol);
@@ -489,12 +728,12 @@ const DashboardApp = (() => {
         });
 
         const form = document.getElementById("price-alert-form");
-        if (form) {
-            form.addEventListener("submit", (e) => {
-                e.preventDefault();
-                showToast("Upcoming Feature", "Price Alert creation will be activated in Phase 5.", "info");
-            });
-        }
+        if (form) form.addEventListener("submit", createAlert);
+        document.getElementById("alerts-table-body")?.addEventListener("click", onAlertAction);
+        document.getElementById("btn-refresh-history")?.addEventListener("click", fetchAlertHistory);
+        document.getElementById("btn-clear-history")?.addEventListener("click", clearAlertHistory);
+        document.getElementById("btn-save-telegram")?.addEventListener("click", saveTelegram);
+        document.getElementById("btn-test-telegram")?.addEventListener("click", testTelegram);
         document.querySelectorAll("[data-phase]").forEach((btn) => {
             btn.addEventListener("click", () => {
                 showToast("Upcoming Feature", `This control will be wired in Phase ${btn.dataset.phase}.`, "info");
