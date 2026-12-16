@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import Header, HTTPException, Request, status
 
 from app.models.schemas import CommandAck, HeartbeatPayload, TickBatch
-from app.services import algo_service, price_service, terminal_service
+from app.services import alert_service, algo_service, log_service, price_service, telegram_service, terminal_service
 from app.services.ws_manager import ws_manager
 
 
@@ -25,6 +25,7 @@ async def handle_heartbeat(terminal_row, payload: HeartbeatPayload) -> dict:
     reconnected = terminal_service.record_heartbeat(terminal_row["id"], payload)
     terminal = terminal_service.get_terminal(terminal_row["id"])
     if reconnected:
+        telegram_service.notify_terminal_connected(terminal["name"])
         await ws_manager.broadcast({"type": "terminal_update", "terminal": terminal, "event": "connected"})
     else:
         await ws_manager.broadcast({"type": "terminal_update", "terminal": terminal, "event": "heartbeat"})
@@ -45,7 +46,11 @@ async def handle_command_ack(terminal_row, ack: CommandAck) -> dict:
     await ws_manager.broadcast(
         {"type": "command_update", "command": command, "terminal_name": terminal["name"]}
     )
-    # Phase 6: Telegram "Algo ON/OFF executed" notification is sent here (once per command).
+    telegram_service.notify_command(command, terminal["name"])
+    log_service.add(
+        "error" if command["status"] == "failed" else "info", "command",
+        f"{command['type']} {command['status']}" + (f": {command['message']}" if command.get("message") else ""),
+        terminal["id"], terminal["name"])
     return {"ok": True, "status": command["status"]}
 
 
@@ -53,5 +58,18 @@ async def handle_ticks(terminal_row, batch: TickBatch) -> dict:
     updated = price_service.update_ticks(terminal_row["id"], batch.ticks)
     if updated:
         await ws_manager.broadcast({"type": "ticks", "ticks": updated})
-        # Phase 5: price alert evaluation is triggered from here.
+        triggered = alert_service.evaluate_ticks(updated)
+        for alert in triggered:
+            sym = alert["symbol"]
+            cond = ">=" if alert["condition"] == "above" else "<="
+            log_service.add(
+                "info",
+                "alert",
+                f"Price alert hit: {sym} {cond} {alert['target_price']} (at {alert['triggered_price']})",
+                terminal_row["id"],
+                terminal_row["name"],
+            )
+            if alert["notify"] in ("both", "telegram"):
+                telegram_service.notify_price_alert(alert)
+            await ws_manager.broadcast({"type": "price_alert_triggered", "alert": alert})
     return {"ok": True, "received": len(updated)}

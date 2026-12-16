@@ -791,6 +791,7 @@ void HandleCloseAllClick()
 
    lastExitReason = "Manual Close All";
    g_manualPause  = true;                           // do not re-open by itself right after a manual close
+   SetRemoteAlgoVar(false);
 
    int left = CountPositions(POSITION_TYPE_BUY, MagicNumber) + CountPositions(POSITION_TYPE_SELL, MagicNumber);
    if(left > 0)
@@ -808,16 +809,50 @@ void HandleCloseAllClick()
    UpdateButtons();
 }
 
+bool g_lastRemoteEnabled = true;
+
+void SetRemoteAlgoVar(bool enabled)
+{
+   GlobalVariableSet("MT5ALGO_ENABLED", enabled ? 1.0 : 0.0);
+   g_lastRemoteEnabled = enabled;
+}
+
+// Keep chart PAUSE/RESUME in sync with the web dashboard Algo ON/OFF button.
+void SyncRemotePause()
+{
+   if(!GlobalVariableCheck("MT5ALGO_ENABLED")) return;
+   bool remoteOn = (GlobalVariableGet("MT5ALGO_ENABLED") > 0.5);
+   if(remoteOn == g_lastRemoteEnabled) return;
+   g_lastRemoteEnabled = remoteOn;
+
+   if(!remoteOn && !g_manualPause)
+   {
+      g_manualPause = true;
+      Print("EA PAUSED from web dashboard (Algo OFF).");
+      UpdateButtons();
+   }
+   else if(remoteOn && g_manualPause)
+   {
+      g_manualPause = false;
+      Print("EA RESUMED from web dashboard (Algo ON).");
+      if(currentMode == 0 && !g_halted && !g_monthHalt && !g_dayHalt)
+         RearmAfterPause("WEB RESUME");
+      UpdateButtons();
+   }
+}
+
 void HandlePauseClick()
 {
    if(!g_manualPause)
    {
       g_manualPause = true;
+      SetRemoteAlgoVar(false);
       Print("EA PAUSED manually: no new entries / grid levels. Open trades are still managed (trail / exits).");
    }
    else
    {
       g_manualPause = false;
+      SetRemoteAlgoVar(true);
       Print("EA RESUMED manually.");
       if(currentMode == 0 && !g_halted && !g_monthHalt && !g_dayHalt)
          RearmAfterPause("MANUAL RESUME");
@@ -1048,6 +1083,12 @@ void CheckCycleTarget()
       return;
    }
 
+   // Clear the target line once hit so resuming trading never re-triggers on the old line
+   ObjectDelete(0, CT_LINE);
+   g_ctPrevBid = 0.0;
+   g_ctPrevAsk = 0.0;
+   HudSet(HUD_TGT, "", clrLime);
+
    g_lastBasketCount  = 0;   // closed by us, skip closure handler
    lastExitReason     = "Cycle Target";
    currentMode        = 0;
@@ -1058,7 +1099,8 @@ void CheckCycleTarget()
    if(InpPauseAfterCycleTarget)
    {
       g_manualPause = true;
-      Print("EA PAUSED after Cycle Target. Press RESUME TRADING to start again.");
+      SetRemoteAlgoVar(false);
+      Print("EA PAUSED after Cycle Target. Tap Algo ON on dashboard (or RESUME TRADING on chart) to start again.");
       UpdateButtons();
    }
 }
@@ -1351,6 +1393,7 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
 {
+   SyncRemotePause();
    datetime currentBarTime = iTime(_Symbol, TF, 0);
    bool isNewCandle = (currentBarTime > 0 && currentBarTime != lastBarTime);
 
@@ -1369,6 +1412,8 @@ void OnTick()
          {
             lastFailed  = false;
             lastBarTime = currentBarTime;
+            // Publish SuperTrend side for MT5_Controller_EA dashboard display (+1=BUY, -1=SELL)
+            GlobalVariableSet("CGEA_TREND", (stDirection == -1) ? 1.0 : (stDirection == 1 ? -1.0 : 0.0));
             CheckSuperTrendSignal();
             prevSTDirection = stDirection;
          }

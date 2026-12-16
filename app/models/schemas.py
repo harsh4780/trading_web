@@ -58,4 +58,5 @@ class HeartbeatPayload(BaseModel):
     sl_risk: float = 0.0
     open_positions: int = 0
     no_sl_positions: int = 0
+    trend: str = ""
     algo_enabled: Optional[bool] = None
