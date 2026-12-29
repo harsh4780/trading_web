@@ -111,7 +111,8 @@
                     </div>
                 </div>
             </div> -->
-            <div class="d-flex gap-3 mt-2 px-1 small text-secondary">
+            <div class="d-flex flex-wrap align-items-center gap-3 mt-2 px-1 small text-secondary">
+                <span>Current Trend: <span id="stat-current-trend" class="badge text-bg-secondary">—</span></span>
                 <span><i class="bi bi-bell-fill text-warning me-1"></i>Active Alerts: <strong class="text-light" id="stat-active-alerts">0</strong></span>
                 <span><i class="bi bi-check2-circle text-info me-1"></i>Triggered Today: <strong class="text-light" id="stat-triggered-alerts">0</strong></span>
             </div>
@@ -167,6 +168,29 @@
                 </div>
 
                 <div class="card-body p-2 p-md-3">
+                    <!-- Master BUY / SELL Cycle Targets (applies to ALL connected terminals) -->
+                    <div class="row g-2 mb-3">
+                        <div class="col-12 col-md-6">
+                            <div class="input-group">
+                                <input type="number" step="any" inputmode="decimal" id="master-buy-target"
+                                       class="form-control form-control-dark"
+                                       placeholder="Master BUY target for ALL terminals (0 = clear)">
+                                <button class="btn btn-success touch-btn px-3" type="button" id="btn-master-buy-target">
+                                    <i class="bi bi-bullseye me-1"></i>Master BUY
+                                </button>
+                            </div>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <div class="input-group">
+                                <input type="number" step="any" inputmode="decimal" id="master-sell-target"
+                                       class="form-control form-control-dark"
+                                       placeholder="Master SELL target for ALL terminals (0 = clear)">
+                                <button class="btn btn-danger touch-btn px-3" type="button" id="btn-master-sell-target">
+                                    <i class="bi bi-bullseye me-1"></i>Master SELL
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                     <div id="terminals-list" class="row g-3">
                         <div class="col-12 text-center py-4 text-secondary">
                             <i class="bi bi-plug fs-4 d-block mb-1"></i>

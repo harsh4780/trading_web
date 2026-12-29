@@ -123,3 +123,27 @@ def test_master_close_all(c):
     hb = c.post("/api/mt5/heartbeat", json={"algo_enabled": True}, headers=h1).json()
     assert len(hb["commands"]) == 1
     assert hb["commands"][0]["type"] == "CLOSE_ALL"
+
+
+def test_master_cycle_target_buy_and_sell(c):
+    t1, h1 = make_terminal(c, "T1", connected=True)
+    t2, _ = make_terminal(c, "T2", connected=False)
+
+    r_buy = c.post("/api/algo/master-target", json={"price": 48000.0, "side": "buy"}, auth=AUTH)
+    assert r_buy.status_code == 200
+    assert r_buy.json()["summary"]["queued"] == 1
+    assert r_buy.json()["summary"]["disconnected"] == 1
+
+    r_sell = c.post("/api/algo/master-target", json={"price": 47000.0, "side": "sell"}, auth=AUTH)
+    assert r_sell.status_code == 200
+
+    hb = c.post("/api/mt5/heartbeat", json={"algo_enabled": True, "trend": "BUY"}, headers=h1).json()
+    assert len(hb["commands"]) == 2
+    assert hb["commands"][0]["type"] == "SET_CYCLE_TARGET"
+    assert hb["commands"][0]["side"] == "buy"
+    assert hb["commands"][0]["price"] == 48000.0
+    assert hb["commands"][1]["side"] == "sell"
+    assert hb["commands"][1]["price"] == 47000.0
+
+    term = next(x for x in c.get("/api/terminals", auth=AUTH).json() if x["id"] == t1["id"])
+    assert term["trend"] == "BUY"

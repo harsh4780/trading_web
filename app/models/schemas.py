@@ -24,6 +24,7 @@ class SetSlRequest(BaseModel):
 
 class CycleTargetRequest(BaseModel):
     price: float = Field(ge=0)  # 0 = clear the target line
+    side: str = Field(default="both", pattern="^(buy|sell|both)$")
 
 
 class CommandAck(BaseModel):
@@ -59,4 +60,12 @@ class HeartbeatPayload(BaseModel):
     open_positions: int = 0
     no_sl_positions: int = 0
     trend: str = ""
+    tb_px: float = 0.0
+    tb_pnl: float = 0.0
+    tb_n: int = 0
+    ts_px: float = 0.0
+    ts_pnl: float = 0.0
+    ts_n: int = 0
+    ff_px: float = 0.0
+    ff_pnl: float = 0.0
     algo_enabled: Optional[bool] = None
