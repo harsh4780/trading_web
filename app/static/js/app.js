@@ -420,6 +420,24 @@ const DashboardApp = (() => {
         const totalRisk = connected.reduce((acc, t) => acc + Number(t.sl_risk || 0), 0);
         renderOverviewMetric("stat-total-floating", totalFloat);
         renderOverviewMetric("stat-total-sl-risk", totalRisk);
+
+        const trendEl = document.getElementById("stat-current-trend");
+        if (trendEl) {
+            const trends = [...new Set(connected.map((t) => (t.trend || "").toUpperCase()).filter(Boolean))];
+            if (trends.length === 1 && trends[0] === "BUY") {
+                trendEl.className = "badge text-bg-success";
+                trendEl.innerHTML = '<i class="bi bi-graph-up-arrow me-1"></i>BUY Side';
+            } else if (trends.length === 1 && trends[0] === "SELL") {
+                trendEl.className = "badge text-bg-danger";
+                trendEl.innerHTML = '<i class="bi bi-graph-down-arrow me-1"></i>SELL Side';
+            } else if (trends.length > 1 || trends[0] === "MIXED") {
+                trendEl.className = "badge text-bg-warning";
+                trendEl.textContent = "MIXED";
+            } else {
+                trendEl.className = "badge text-bg-secondary";
+                trendEl.textContent = "—";
+            }
+        }
     }
 
     /* ---------- Terminals ---------- */
@@ -427,6 +445,7 @@ const DashboardApp = (() => {
         try {
             terminals = await api("/api/terminals");
             renderTerminals();
+            updateTerminalStats();
         } catch (err) { console.error("Terminals failed:", err); }
     }
 
@@ -506,6 +525,23 @@ const DashboardApp = (() => {
                 ? `<span class="badge text-bg-warning ms-1" title="Open trades without SL">${noSl} no SL</span>`
                 : "";
 
+            // Expected result if price reaches the BUY / SELL cycle target or the Fast Flip trigger
+            const exRows = [];
+            const tgtRow = (label, px, pnl, n, color) => {
+                if (!(Number(px) > 0)) return;
+                const val = n > 0
+                    ? `<strong class="${pnlClass(pnl)}">${formatSigned(pnl, cur)}</strong> <span class="text-secondary">(${n} trade${n > 1 ? "s" : ""})</span>`
+                    : '<span class="text-secondary">no trades on this side</span>';
+                exRows.push(`<div class="d-flex justify-content-between gap-2"><span class="${color}"><i class="bi bi-bullseye me-1"></i>${label} @ ${px}</span><span>${val}</span></div>`);
+            };
+            tgtRow("BUY target", t.tb_px, t.tb_pnl, Number(t.tb_n || 0), "text-success");
+            tgtRow("SELL target", t.ts_px, t.ts_pnl, Number(t.ts_n || 0), "text-danger");
+            if (Number(t.ff_px) > 0) {
+                exRows.push(`<div class="d-flex justify-content-between gap-2"><span class="text-warning"><i class="bi bi-lightning-charge me-1"></i>If Fast Flip cuts @ ${t.ff_px}</span><strong class="${pnlClass(t.ff_pnl)}">${formatSigned(t.ff_pnl, cur)}</strong></div>`);
+            }
+            const expectedBox = (t.is_connected && exRows.length)
+                ? `<div class="metric-box mt-2 small">${exRows.join("")}</div>` : "";
+
             return `<div class="col-12 col-xl-6">
                 <div class="terminal-card ${t.is_connected ? "is-online" : "is-offline"} h-100 d-flex flex-column justify-content-between gap-3">
                     <div>
@@ -543,6 +579,7 @@ const DashboardApp = (() => {
                                 </div>
                             </div>
                         </div>
+                        ${expectedBox}
                     </div>
 
                     <div class="d-flex flex-column gap-2">
@@ -567,10 +604,18 @@ const DashboardApp = (() => {
                         </div>
                         <div class="input-group">
                             <input type="number" step="any" inputmode="decimal" class="form-control form-control-dark"
-                                   data-target-input="${t.id}" value="${esc(savedTarget[t.id] || "")}"
-                                   placeholder="Cycle target price (0 = clear)" ${dis}>
-                            <button class="btn btn-outline-success touch-btn px-3" type="button" data-action="set-target" data-id="${t.id}" ${dis}>
-                                <i class="bi bi-bullseye me-1"></i>Set Target
+                                   data-target-input="${t.id}-buy" value="${esc(savedTarget[t.id + "-buy"] || "")}"
+                                   placeholder="BUY target price (0 = clear)" ${dis}>
+                            <button class="btn btn-success touch-btn px-3" type="button" data-action="set-target" data-side="buy" data-id="${t.id}" ${dis}>
+                                <i class="bi bi-bullseye me-1"></i>Set BUY Target
+                            </button>
+                        </div>
+                        <div class="input-group">
+                            <input type="number" step="any" inputmode="decimal" class="form-control form-control-dark"
+                                   data-target-input="${t.id}-sell" value="${esc(savedTarget[t.id + "-sell"] || "")}"
+                                   placeholder="SELL target price (0 = clear)" ${dis}>
+                            <button class="btn btn-danger touch-btn px-3" type="button" data-action="set-target" data-side="sell" data-id="${t.id}" ${dis}>
+                                <i class="bi bi-bullseye me-1"></i>Set SELL Target
                             </button>
                         </div>
                     </div>
@@ -616,16 +661,17 @@ const DashboardApp = (() => {
                 if (input) input.value = "";
                 showToast("Set All SL", `${t.name}: ${r.status} (SL=${sl})`, "primary");
             } else if (btn.dataset.action === "set-target") {
-                const input = document.querySelector(`[data-target-input="${id}"]`);
+                const side = btn.dataset.side === "sell" ? "sell" : "buy";
+                const input = document.querySelector(`[data-target-input="${id}-${side}"]`);
                 const raw = input ? input.value.trim() : "";
                 if (raw === "" || isNaN(Number(raw)) || Number(raw) < 0) {
                     showToast("Invalid price", "Enter a valid target price (or 0 to clear)", "warning");
                     return;
                 }
                 const price = Number(raw);
-                const r = await api(`/api/terminals/${id}/cycle-target`, { method: "POST", body: JSON.stringify({ price }) });
+                const r = await api(`/api/terminals/${id}/cycle-target`, { method: "POST", body: JSON.stringify({ price, side }) });
                 if (input) input.value = "";
-                showToast("Cycle Target", `${t.name}: ${r.status} (${price === 0 ? "clear" : price})`, "success");
+                showToast(`${side.toUpperCase()} Target`, `${t.name}: ${r.status} (${price === 0 ? "clear" : price})`, "success");
             } else if (btn.dataset.action === "token") {
                 if (!confirm("Generate a new token? The EA must be updated with it.")) return;
                 const r = await api(`/api/terminals/${id}/regenerate-token`, { method: "POST" });
@@ -675,6 +721,30 @@ const DashboardApp = (() => {
         } catch (err) { showToast("Error", err.message, "danger"); }
     }
 
+    async function masterCycleTarget(side) {
+        const input = document.getElementById(side === "sell" ? "master-sell-target" : "master-buy-target");
+        const raw = input ? input.value.trim() : "";
+        if (raw === "" || isNaN(Number(raw)) || Number(raw) < 0) {
+            showToast("Invalid price", `Enter a valid Master ${side.toUpperCase()} target price (or 0 to clear)`, "warning");
+            return;
+        }
+        const price = Number(raw);
+        const label = side.toUpperCase();
+        const msg = price === 0
+            ? `Clear ${label} Cycle Target on ALL connected terminals?`
+            : `Set ${label} Cycle Target to ${price} on ALL connected terminals?`;
+        if (!confirm(msg)) return;
+        try {
+            const r = await api("/api/algo/master-target", {
+                method: "POST",
+                body: JSON.stringify({ price, side }),
+            });
+            if (input) input.value = "";
+            const parts = Object.entries(r.summary).map(([k, v]) => `${v} ${k}`).join(", ");
+            showToast(`Master ${label} Target`, parts || "no terminals", side === "sell" ? "danger" : "success");
+        } catch (err) { showToast("Error", err.message, "danger"); }
+    }
+
     /* ---------- Handlers ---------- */
     function bindHandlers() {
         document.getElementById("terminals-list")?.addEventListener("click", onTerminalAction);
@@ -690,6 +760,8 @@ const DashboardApp = (() => {
         document.getElementById("btn-master-on").addEventListener("click", () => masterAlgo(true));
         document.getElementById("btn-master-off").addEventListener("click", () => masterAlgo(false));
         document.getElementById("btn-master-close-all")?.addEventListener("click", masterCloseAll);
+        document.getElementById("btn-master-buy-target")?.addEventListener("click", () => masterCycleTarget("buy"));
+        document.getElementById("btn-master-sell-target")?.addEventListener("click", () => masterCycleTarget("sell"));
         document.getElementById("btn-add-terminal")?.addEventListener("click", () => openTerminalModal(null));
 
         const modalEl = document.getElementById("terminalModal");

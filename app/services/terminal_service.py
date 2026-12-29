@@ -112,7 +112,9 @@ def record_heartbeat(terminal_id: int, payload: HeartbeatPayload) -> bool:
         conn.execute(
             """UPDATE terminals SET account_login=?, account_name=?, broker=?, server=?,
                currency=?, balance=?, equity=?, floating_pnl=?, sl_risk=?,
-               open_positions=?, no_sl_positions=?, trend=?, is_connected=1, last_heartbeat=?,
+               open_positions=?, no_sl_positions=?, trend=?,
+               tb_px=?, tb_pnl=?, tb_n=?, ts_px=?, ts_pnl=?, ts_n=?, ff_px=?, ff_pnl=?,
+               is_connected=1, last_heartbeat=?,
                algo_enabled = COALESCE(?, algo_enabled)
                WHERE id=?""",
             (
@@ -128,6 +130,9 @@ def record_heartbeat(terminal_id: int, payload: HeartbeatPayload) -> bool:
                 payload.open_positions,
                 payload.no_sl_positions,
                 (payload.trend or "").strip().upper()[:10],
+                payload.tb_px, payload.tb_pnl, payload.tb_n,
+                payload.ts_px, payload.ts_pnl, payload.ts_n,
+                payload.ff_px, payload.ff_pnl,
                 _now().isoformat(),
                 None if payload.algo_enabled is None else int(payload.algo_enabled),
                 terminal_id,

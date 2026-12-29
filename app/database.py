@@ -73,6 +73,14 @@ def init_db() -> None:
             ("open_positions", "INTEGER DEFAULT 0"),
             ("no_sl_positions", "INTEGER DEFAULT 0"),
             ("trend", "TEXT DEFAULT ''"),
+            ("tb_px", "REAL DEFAULT 0"),
+            ("tb_pnl", "REAL DEFAULT 0"),
+            ("tb_n", "INTEGER DEFAULT 0"),
+            ("ts_px", "REAL DEFAULT 0"),
+            ("ts_pnl", "REAL DEFAULT 0"),
+            ("ts_n", "INTEGER DEFAULT 0"),
+            ("ff_px", "REAL DEFAULT 0"),
+            ("ff_pnl", "REAL DEFAULT 0"),
         ]:
             if col not in cols:
                 conn.execute(f"ALTER TABLE terminals ADD COLUMN {col} {ddl}")

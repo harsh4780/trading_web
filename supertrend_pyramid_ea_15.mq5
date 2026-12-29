@@ -187,7 +187,8 @@ input bool     InpShowHud           = true;       // Show open P/L and 'if SLs h
 input bool     InpShowDashboard     = false;       // Show the text dashboard (top-left). false = hidden
 
 input group "=== Cycle Target (drag the green line on chart) ==="
-input double   CycleTargetPrice     = 0.0;         // Cycle Target price (0 = off). Sets/moves the green line; then DRAG the line on chart to change
+input double   CycleTargetBuyPrice  = 0.0;         // BUY-side Cycle Target (0 = off). Used only while a BUY basket runs. Green line - drag to change
+input double   CycleTargetSellPrice = 0.0;         // SELL-side Cycle Target (0 = off). Used only while a SELL basket runs. Red line - drag to change
 input bool     InpPauseAfterCycleTarget = true;    // After target hit & all trades closed: pause EA (press RESUME to continue)
 
 input group "=== EA Settings ==="
@@ -910,7 +911,8 @@ double GetFirstEntrySL(ENUM_POSITION_TYPE type)
 #define HUD_FLIP "CGEA_HUD_FLIP"
 #define FF_LINE  "CGEA_FF_LINE"
 #define HUD_TGT  "CGEA_HUD_TGT"
-#define CT_LINE  "CGEA_CYCLE_TARGET"
+#define CT_BUY   "CGEA_CT_BUY_LINE"
+#define CT_SELL  "CGEA_CT_SELL_LINE"
 double g_ctPrevBid = 0.0, g_ctPrevAsk = 0.0;
 
 void HudLabel(string name, ENUM_ANCHOR_POINT anchor, int x, int y, int fontSize)
@@ -970,67 +972,76 @@ void FastFlipLine(bool show, double price)
    ObjectSetDouble(0, FF_LINE, OBJPROP_PRICE, price);
 }
 
-// ---------------- CYCLE TARGET (draggable green line) ----------------
-void StyleCycleLine()
+// ---------------- CYCLE TARGET (two draggable lines: BUY = green, SELL = red) ----------------
+void StyleTargetLine(string line, color clr, string tip)
 {
-   ObjectSetInteger(0, CT_LINE, OBJPROP_COLOR,      clrLime);
-   ObjectSetInteger(0, CT_LINE, OBJPROP_STYLE,      STYLE_DASH);
-   ObjectSetInteger(0, CT_LINE, OBJPROP_WIDTH,      2);
-   ObjectSetInteger(0, CT_LINE, OBJPROP_SELECTABLE, true);
-   ObjectSetString (0, CT_LINE, OBJPROP_TOOLTIP,    "Cycle Target - drag to change");
+   ObjectSetInteger(0, line, OBJPROP_COLOR,      clr);
+   ObjectSetInteger(0, line, OBJPROP_STYLE,      STYLE_DASH);
+   ObjectSetInteger(0, line, OBJPROP_WIDTH,      2);
+   ObjectSetInteger(0, line, OBJPROP_SELECTABLE, true);
+   ObjectSetString (0, line, OBJPROP_TOOLTIP,    tip);
 }
 
-// Web dashboard / phone sets the target via global variable CGEA_CT_PRICE (written by the Controller EA).
-// >0 = move/create the line, 0 = remove it. Consumed once.
-void SyncCycleTargetFromWeb()
+void PlaceTargetLine(string line, double px, color clr, string tip)
 {
-   if(!GlobalVariableCheck("CGEA_CT_PRICE")) return;
-   double px = GlobalVariableGet("CGEA_CT_PRICE");
-   GlobalVariableDel("CGEA_CT_PRICE");
+   if(ObjectFind(0, line) < 0)
+      ObjectCreate(0, line, OBJ_HLINE, 0, 0, px);
+   ObjectSetDouble(0, line, OBJPROP_PRICE, px);
+   StyleTargetLine(line, clr, tip);
+}
+
+// Web dashboard / phone sets a target through a global variable (written by the Controller EA).
+// >0 = move/create the line, 0 = remove it. Consumed once.
+void ApplyWebTarget(string gv, string line, color clr, string tip, string label)
+{
+   if(!GlobalVariableCheck(gv)) return;
+   double px = GlobalVariableGet(gv);
+   GlobalVariableDel(gv);
    g_ctPrevBid = 0.0;
    g_ctPrevAsk = 0.0;
    if(px <= 0.0)
    {
-      ObjectDelete(0, CT_LINE);
-      Print("Cycle Target cleared from web.");
+      ObjectDelete(0, line);
+      Print(label, " Cycle Target cleared from web.");
       return;
    }
-   if(ObjectFind(0, CT_LINE) < 0)
-      ObjectCreate(0, CT_LINE, OBJ_HLINE, 0, 0, px);
-   ObjectSetDouble(0, CT_LINE, OBJPROP_PRICE, px);
-   StyleCycleLine();
-   Print("Cycle Target set from web: ", DoubleToString(px, _Digits));
+   PlaceTargetLine(line, px, clr, tip);
+   Print(label, " Cycle Target set from web: ", DoubleToString(px, _Digits));
 }
-double CycleTargetLevel()
+
+void SyncCycleTargetFromWeb()
+{
+   ApplyWebTarget("CGEA_CT_BUY",  CT_BUY,  clrLime, "BUY Cycle Target - drag to change",  "BUY");
+   ApplyWebTarget("CGEA_CT_SELL", CT_SELL, clrRed,  "SELL Cycle Target - drag to change", "SELL");
+}
+
+double CycleTargetLevel(bool buy)
 {
    SyncCycleTargetFromWeb();
-   if(ObjectFind(0, CT_LINE) < 0) return 0.0;
-   return ObjectGetDouble(0, CT_LINE, OBJPROP_PRICE);
+   string line = buy ? CT_BUY : CT_SELL;
+   if(ObjectFind(0, line) < 0) return 0.0;
+   return ObjectGetDouble(0, line, OBJPROP_PRICE);
+}
+
+void InitOneTarget(string line, double input_px, color clr, string tip, string tag)
+{
+   string gv = "CGEA_CT_INPUT_" + tag + "_" + _Symbol + "_" + IntegerToString(MagicNumber);
+   double last = GlobalVariableCheck(gv) ? GlobalVariableGet(gv) : -1.0;
+   if(input_px > 0.0 && (ObjectFind(0, line) < 0 || MathAbs(input_px - last) > _Point))
+      PlaceTargetLine(line, input_px, clr, tip);
+   GlobalVariableSet(gv, input_px);
+   if(ObjectFind(0, line) >= 0)
+      StyleTargetLine(line, clr, tip);
 }
 
 void InitCycleTargetLine()
 {
-   string gv = "CGEA_CT_INPUT_" + _Symbol + "_" + IntegerToString(MagicNumber);
-   double last = GlobalVariableCheck(gv) ? GlobalVariableGet(gv) : -1.0;
-   if(CycleTargetPrice > 0.0 && (ObjectFind(0, CT_LINE) < 0 || MathAbs(CycleTargetPrice - last) > _Point))
-   {
-      if(ObjectFind(0, CT_LINE) < 0)
-         ObjectCreate(0, CT_LINE, OBJ_HLINE, 0, 0, CycleTargetPrice);
-      ObjectSetDouble(0, CT_LINE, OBJPROP_PRICE, CycleTargetPrice);
-   }
-   GlobalVariableSet(gv, CycleTargetPrice);
-   if(ObjectFind(0, CT_LINE) >= 0)
-   {
-      ObjectSetInteger(0, CT_LINE, OBJPROP_COLOR,      clrLime);
-      ObjectSetInteger(0, CT_LINE, OBJPROP_STYLE,      STYLE_DASH);
-      ObjectSetInteger(0, CT_LINE, OBJPROP_WIDTH,      2);
-      ObjectSetInteger(0, CT_LINE, OBJPROP_SELECTABLE, true);
-      ObjectSetString (0, CT_LINE, OBJPROP_TOOLTIP,    "Cycle Target - drag to change");
-   }
+   InitOneTarget(CT_BUY,  CycleTargetBuyPrice,  clrLime, "BUY Cycle Target - drag to change",  "B");
+   InitOneTarget(CT_SELL, CycleTargetSellPrice, clrRed,  "SELL Cycle Target - drag to change", "S");
 }
 
-// total P/L (incl. swap, no slippage) of this EA's positions if closed at 'price'
-double ProfitAtPrice(double price, int &cnt)
+// total P/L (incl. swap, no slippage) of this EA's positions if closed at 'price' (onlyType: -1 all, 0 BUY, 1 SELL)
+double ProfitAtPrice(double price, int &cnt, int onlyType = -1)
 {
    double total = 0.0;
    cnt = 0;
@@ -1041,6 +1052,7 @@ double ProfitAtPrice(double price, int &cnt)
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
       if(PositionGetInteger(POSITION_MAGIC) != MagicNumber) continue;
       ENUM_POSITION_TYPE pt = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      if(onlyType >= 0 && (int)pt != onlyType) continue;
       double p = 0.0;
       if(OrderCalcProfit(pt == POSITION_TYPE_BUY ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, _Symbol,
                          PositionGetDouble(POSITION_VOLUME), PositionGetDouble(POSITION_PRICE_OPEN), price, p))
@@ -1050,41 +1062,52 @@ double ProfitAtPrice(double price, int &cnt)
    return total;
 }
 
-// Closes every trade when price CROSSES the green line (crossing only: a line placed on the wrong side never fires instantly)
+// BUY basket -> closes at the BUY target (bid crosses it upward). SELL basket -> closes at the SELL target
+// (ask crosses it downward). Crossing only: a line on the wrong side never fires instantly.
 void CheckCycleTarget()
 {
-   double tgt = CycleTargetLevel();
-   if(tgt <= 0.0) { g_ctPrevBid = 0.0; g_ctPrevAsk = 0.0; return; }
+   double tb = CycleTargetLevel(true);
+   double ts = CycleTargetLevel(false);
+   if(tb <= 0.0 && ts <= 0.0) { g_ctPrevBid = 0.0; g_ctPrevAsk = 0.0; return; }
 
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    int nB = CountPositions(POSITION_TYPE_BUY,  MagicNumber);
    int nS = CountPositions(POSITION_TYPE_SELL, MagicNumber);
 
-   bool hit = false;
-   if(nB > 0 && g_ctPrevBid > 0.0 && g_ctPrevBid < tgt && bid >= tgt) hit = true;
-   if(nS > 0 && g_ctPrevAsk > 0.0 && g_ctPrevAsk > tgt && ask <= tgt) hit = true;
+   bool hitB = (tb > 0.0 && nB > 0 && g_ctPrevBid > 0.0 && g_ctPrevBid < tb && bid >= tb);
+   bool hitS = (ts > 0.0 && nS > 0 && g_ctPrevAsk > 0.0 && g_ctPrevAsk > ts && ask <= ts);
    g_ctPrevBid = bid;
    g_ctPrevAsk = ask;
-   if(!hit) return;
+   if(!hitB && !hitS) return;
 
-   int cnt = 0;
-   double expected = ProfitAtPrice(tgt, cnt);
-   Print("CYCLE TARGET HIT @ ", DoubleToString(tgt, _Digits), " | closing ", cnt,
-         " trades | expected P/L ", DoubleToString(expected, 2));
-
-   if(nB > 0) { LogBasketClose("CYCLE TARGET " + DoubleToString(tgt, _Digits), POSITION_TYPE_BUY);  CloseAll(POSITION_TYPE_BUY,  MagicNumber); }
-   if(nS > 0) { LogBasketClose("CYCLE TARGET " + DoubleToString(tgt, _Digits), POSITION_TYPE_SELL); CloseAll(POSITION_TYPE_SELL, MagicNumber); }
-
-   int left = CountPositions(POSITION_TYPE_BUY, MagicNumber) + CountPositions(POSITION_TYPE_SELL, MagicNumber);
-   if(left > 0)
+   bool closedAny = false;
+   for(int side = 0; side < 2; side++)
    {
-      Print("WARNING: ", left, " position(s) did NOT close; will retry on the next cross.");
-      return;
-   }
+      bool isBuy = (side == 0);
+      if(isBuy ? !hitB : !hitS) continue;
+      double tgt = isBuy ? tb : ts;
+      ENUM_POSITION_TYPE pt = isBuy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
 
-   // Clear the target line once hit so resuming trading never re-triggers on the old line
-   ObjectDelete(0, CT_LINE);
+      int cnt = 0;
+      double expected = ProfitAtPrice(tgt, cnt, (int)pt);
+      Print("CYCLE TARGET HIT (", (isBuy ? "BUY" : "SELL"), ") @ ", DoubleToString(tgt, _Digits),
+            " | closing ", cnt, " trades | expected P/L ", DoubleToString(expected, 2));
+
+      LogBasketClose("CYCLE TARGET " + (isBuy ? "BUY " : "SELL ") + DoubleToString(tgt, _Digits), pt);
+      CloseAll(pt, MagicNumber);
+
+      if(CountPositions(pt, MagicNumber) > 0)
+      {
+         Print("WARNING: ", CountPositions(pt, MagicNumber), " ", (isBuy ? "BUY" : "SELL"),
+               " position(s) did NOT close; will retry on the next cross.");
+         continue;
+      }
+      ObjectDelete(0, isBuy ? CT_BUY : CT_SELL);   // clear the hit line so resuming never re-triggers it
+      closedAny = true;
+   }
+   if(!closedAny) return;
+
    g_ctPrevBid = 0.0;
    g_ctPrevAsk = 0.0;
    HudSet(HUD_TGT, "", clrLime);
@@ -1103,6 +1126,47 @@ void CheckCycleTarget()
       Print("EA PAUSED after Cycle Target. Tap Algo ON on dashboard (or RESUME TRADING on chart) to start again.");
       UpdateButtons();
    }
+}
+
+void PublishExpected()
+{
+   static uint last = 0;
+   uint nowMs = GetTickCount();
+   if(nowMs - last < 1000) return;
+   last = nowMs;
+
+   // always publish the current SuperTrend side (+1 BUY / -1 SELL), trades or no trades
+   if(stDirection != 0)
+      GlobalVariableSet("CGEA_TREND", (stDirection == -1) ? 1.0 : -1.0);
+   // cycle targets: expected P/L if price reaches each line (published for the web dashboard)
+   double tb = CycleTargetLevel(true);
+   double ts = CycleTargetLevel(false);
+   int bn = 0, sn = 0;
+   double bp = (tb > 0.0) ? ProfitAtPrice(tb, bn, (int)POSITION_TYPE_BUY)  : 0.0;
+   double sp = (ts > 0.0) ? ProfitAtPrice(ts, sn, (int)POSITION_TYPE_SELL) : 0.0;
+   GlobalVariableSet("CGEA_TB_PX",  tb);
+   GlobalVariableSet("CGEA_TB_PNL", bp);
+   GlobalVariableSet("CGEA_TB_N",   bn);
+   GlobalVariableSet("CGEA_TS_PX",  ts);
+   GlobalVariableSet("CGEA_TS_PNL", sp);
+   GlobalVariableSet("CGEA_TS_N",   sn);
+
+   // fast flip: total result if price reaches the Fast Flip trigger and the basket is cut
+   double ffPx = 0.0, ffPnl = 0.0;
+   int allN = 0;
+   if(g_FastFlip > 0.0 && stValue > 0.0)
+   {
+      int nb = CountPositions(POSITION_TYPE_BUY, MagicNumber);
+      int ns = CountPositions(POSITION_TYPE_SELL, MagicNumber);
+      if(nb + ns > 0)
+      {
+         int dir = (currentMode == 1 || currentMode == 2) ? currentMode : (nb >= ns ? 1 : 2);
+         ffPx  = (dir == 1) ? stValue - g_FastFlip : stValue + g_FastFlip;
+         ffPnl = ProfitAtPrice(ffPx, allN);
+      }
+   }
+   GlobalVariableSet("CGEA_FF_PX",  ffPx);
+   GlobalVariableSet("CGEA_FF_PNL", ffPnl);
 }
 
 void UpdateHud()
@@ -1195,17 +1259,29 @@ void UpdateHud()
    else
       HudSet(HUD_FLIP, "", clrOrange);
 
-   // ---- 'If Cycle Target hits': expected profit when price reaches the green line (no slippage) ----
-   double ctp = CycleTargetLevel();
+   // ---- 'If Cycle Target hits': expected profit when price reaches the line of the RUNNING side (no slippage) ----
+   double hb = CycleTargetLevel(true);
+   double hs = CycleTargetLevel(false);
    ObjectSetInteger(0, HUD_TGT, OBJPROP_XDISTANCE, cx);
-   if(ctp > 0.0)
+   string tgtTxt = "";
+   double tgtSum = 0.0;
+   string curC = AccountInfoString(ACCOUNT_CURRENCY);
+   if(hb > 0.0 && currentMode != 2)
    {
-      int ctn = 0;
-      double ctProfit = ProfitAtPrice(ctp, ctn);
-      HudSet(HUD_TGT, "If Cycle Target hits: " + SignedMoney(ctProfit) + " " + AccountInfoString(ACCOUNT_CURRENCY) +
-                      "  @ " + DoubleToString(ctp, _Digits),
-             ctProfit >= 0 ? clrLime : clrOrangeRed);
+      int bn = 0;
+      double bp = ProfitAtPrice(hb, bn, (int)POSITION_TYPE_BUY);
+      tgtSum += bp;
+      tgtTxt += "BUY Target: " + (bn > 0 ? SignedMoney(bp) + " " + curC + " " : "") + "@ " + DoubleToString(hb, _Digits);
    }
+   if(hs > 0.0 && currentMode != 1)
+   {
+      int sn = 0;
+      double sp = ProfitAtPrice(hs, sn, (int)POSITION_TYPE_SELL);
+      tgtSum += sp;
+      tgtTxt += (tgtTxt != "" ? "   |   " : "") + "SELL Target: " + (sn > 0 ? SignedMoney(sp) + " " + curC + " " : "") + "@ " + DoubleToString(hs, _Digits);
+   }
+   if(tgtTxt != "")
+      HudSet(HUD_TGT, tgtTxt, tgtSum >= 0 ? clrLime : clrOrangeRed);
    else
       HudSet(HUD_TGT, "", clrLime);
 
@@ -1376,10 +1452,12 @@ void OnDeinit(const int reason)
       ObjectsDeleteAll(0, "ST_Line_");
    if(reason == REASON_REMOVE)               // keep the yellow lines on reload / input change
       ObjectsDeleteAll(0, "BigCandle_VL_");
-   if(reason == REASON_REMOVE) ObjectDelete(0, CT_LINE);
+   if(reason == REASON_REMOVE) { ObjectDelete(0, CT_BUY); ObjectDelete(0, CT_SELL); }
    ObjectDelete(0, HUD_TGT);
-   ObjectDelete(0, HUD_PNL);
+   string gvs[] = {"CGEA_TREND","CGEA_TB_PX","CGEA_TB_PNL","CGEA_TB_N","CGEA_TS_PX","CGEA_TS_PNL","CGEA_TS_N","CGEA_FF_PX","CGEA_FF_PNL"};
+   for(int g = 0; g < ArraySize(gvs); g++) GlobalVariableDel(gvs[g]);
    ObjectDelete(0, HUD_RISK);
+   ObjectDelete(0, HUD_PNL);
    ObjectDelete(0, HUD_NOSL);
       ObjectDelete(0, HUD_FLIP);
       ObjectDelete(0, FF_LINE);
@@ -1448,7 +1526,7 @@ void OnTick()
       if(InpUseCandleTrail)
       {
          // TRUE: candle-based trail on all trades of the basket
-         TrailCandleSL();
+         TrailCandleSL(false);
       }
       else
       {
@@ -1459,12 +1537,17 @@ void OnTick()
             UpdateFirstEntrySL(isNewCandle);
          else if(openCount >= MathMax(2, GridTrailMinTrades))
             TrailGridSL();
+
+         // Immediate big-candle SL lock works even when InpUseCandleTrail is FALSE
+         if(InpCandleLockOnBig)
+            TrailCandleSL(true);
       }
    }
 
    UpdateButtons();
    UpdateDashboard();
    UpdateHud();
+   PublishExpected();
    LogEntryBlocked();
 }
 
@@ -2185,7 +2268,7 @@ bool PlaceOrder(ENUM_ORDER_TYPE type, double volume, int entryNum)
 }
 
 //+------------------------------------------------------------------+
-bool ClosePosition(ulong ticket)
+bool ClosePosition(ulong ticket, bool async = false)
 {
    MqlTradeRequest req;
    MqlTradeResult  res;
@@ -2214,6 +2297,12 @@ bool ClosePosition(ulong ticket)
       req.type  = ORDER_TYPE_BUY;
    }
 
+   if(async)
+   {
+      // fire-and-forget: the request is only queued; the caller verifies afterwards
+      return OrderSendAsync(req, res);
+   }
+
    bool sent = OrderSend(req, res);
    if(sent && TradeOk(res)) return true;
 
@@ -2221,24 +2310,49 @@ bool ClosePosition(ulong ticket)
    return false;
 }
 
+// BULK close: all close orders are fired at once (async), then verified; leftovers are retried one by one.
+// Much faster than closing position-by-position, like the MT5 "Close All" menu.
 void CloseAll(ENUM_POSITION_TYPE type, int magic)
 {
-   int closed = 0;
+   ulong tickets[];
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
       if(ticket <= 0) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
       if(PositionGetInteger(POSITION_MAGIC) != magic) continue;
-
-      if((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == type)
-      {
-         if(ClosePosition(ticket))
-            closed++;
-      }
+      if((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) != type) continue;
+      int n = ArraySize(tickets);
+      ArrayResize(tickets, n + 1);
+      tickets[n] = ticket;
    }
+   int total = ArraySize(tickets);
+   if(total == 0) return;
+
+   // 1) send every close request immediately, without waiting for each answer
+   for(int i = 0; i < total; i++)
+      ClosePosition(tickets[i], true);
+
+   // 2) wait (max 3s) until all of them are really closed
+   uint t0 = GetTickCount();
+   while(GetTickCount() - t0 < 3000)
+   {
+      if(CountPositions(type, magic) == 0) break;
+      Sleep(20);
+   }
+
+   // 3) anything still open -> retry normally (synchronous)
+   for(int i = 0; i < total; i++)
+   {
+      if(PositionSelectByTicket(tickets[i]))
+         ClosePosition(tickets[i], false);
+   }
+
+   int left = CountPositions(type, magic);
+   int closed = total - left;
    if(closed > 0)
-      Print("Closed ", closed, " ", (type == POSITION_TYPE_BUY ? "BUY" : "SELL"), " positions");
+      Print("Closed ", closed, " ", (type == POSITION_TYPE_BUY ? "BUY" : "SELL"), " positions (bulk, ",
+            (GetTickCount() - t0), " ms)");
 }
 
 int CountPositions(ENUM_POSITION_TYPE type, int magic)
@@ -2658,7 +2772,7 @@ bool TrailSLValid(double sl, bool isBuy, double price)
 //|  If both A and B are valid, the TIGHTER SL wins.                 |
 //|  Applied to ALL open trades of the basket, SL only moves forward.|
 //+------------------------------------------------------------------+
-void TrailCandleSL()
+void TrailCandleSL(bool lockOnly = false)
 {
    if(currentMode == 0) return;
 
@@ -2673,7 +2787,7 @@ void TrailCandleSL()
    double c1 = iClose(_Symbol, TF, 1);
    double h2 = iHigh (_Symbol, TF, 2);
    double l2 = iLow  (_Symbol, TF, 2);
-   if(h1 <= 0 || l1 <= 0 || c1 <= 0 || h2 <= 0 || l2 <= 0) return;
+   if(!lockOnly && (h1 <= 0 || l1 <= 0 || c1 <= 0 || h2 <= 0 || l2 <= 0)) return;
 
    double price = isBuy ? SymbolInfoDouble(_Symbol, SYMBOL_BID)
                         : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
@@ -2683,7 +2797,7 @@ void TrailCandleSL()
    double normalTarget = 0.0;
    bool   big1         = false;
 
-   bool confirmed = isBuy ? (c1 > h2) : (c1 < l2);
+   bool confirmed = !lockOnly && (isBuy ? (c1 > h2) : (c1 < l2));
    if(confirmed)
    {
       double size1 = h1 - l1;
@@ -2746,6 +2860,12 @@ void TrailCandleSL()
             {
                haveLock   = true;
                lockTarget = a;
+            }
+            else if(b > 0.0 && TrailSLValid(b, isBuy, price))
+            {
+               haveLock   = true;
+               lockTarget = b;
+               lockIsHalf = true;
             }
          }
       }

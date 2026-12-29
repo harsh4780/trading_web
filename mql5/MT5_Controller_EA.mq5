@@ -220,6 +220,11 @@ void MarkOnline(bool ok)
      }
   }
 
+double GvOrZero(string name)
+  {
+   return GlobalVariableCheck(name) ? GlobalVariableGet(name) : 0.0;
+  }
+
 //+------------------------------------------------------------------+
 //| Calculate open positions count, no-SL count, SL risk, and trend  |
 //+------------------------------------------------------------------+
@@ -249,17 +254,15 @@ void CalcOpenRisk(int &openCount, int &noSlCount, double &slRisk, string &trend)
       if(OrderCalcProfit(otype, sym, vol, openPrice, sl, profitAtSl))
          slRisk += profitAtSl + PositionGetDouble(POSITION_SWAP);
      }
-   // Active trade side takes priority; when flat, fall back to Supertrend EA's CGEA_TREND global variable
-   if(buys > 0 && sells == 0)      trend = "BUY";
+   // Trend = SuperTrend direction published by the Supertrend EA (always known, even with no trades).
+   // Falls back to the open trades' side only if the Supertrend EA is not publishing.
+   double tv = GlobalVariableCheck("CGEA_TREND") ? GlobalVariableGet("CGEA_TREND") : 0.0;
+   if(tv > 0.5)       trend = "BUY";
+   else if(tv < -0.5) trend = "SELL";
+   else if(buys > 0 && sells == 0) trend = "BUY";
    else if(sells > 0 && buys == 0) trend = "SELL";
    else if(buys > 0 && sells > 0)  trend = "MIXED";
-   else if(GlobalVariableCheck("CGEA_TREND"))
-     {
-      double tv = GlobalVariableGet("CGEA_TREND");
-      trend = (tv > 0.5) ? "BUY" : (tv < -0.5 ? "SELL" : "");
-     }
-   else
-      trend = "";
+   else                            trend = "";
   }
 
 //+------------------------------------------------------------------+
@@ -275,10 +278,16 @@ void SendHeartbeat()
    string trend = "";
    CalcOpenRisk(openCount, noSlCount, slRisk, trend);
 
+   string ex = StringFormat(
+      ",\"tb_px\":%.5f,\"tb_pnl\":%.2f,\"tb_n\":%d,\"ts_px\":%.5f,\"ts_pnl\":%.2f,\"ts_n\":%d,\"ff_px\":%.5f,\"ff_pnl\":%.2f}",
+      GvOrZero("CGEA_TB_PX"), GvOrZero("CGEA_TB_PNL"), (int)GvOrZero("CGEA_TB_N"),
+      GvOrZero("CGEA_TS_PX"), GvOrZero("CGEA_TS_PNL"), (int)GvOrZero("CGEA_TS_N"),
+      GvOrZero("CGEA_FF_PX"), GvOrZero("CGEA_FF_PNL"));
+
    string body = StringFormat(
       "{\"account_login\":\"%I64d\",\"account_name\":\"%s\",\"broker\":\"%s\",\"server\":\"%s\","
       "\"currency\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"floating_pnl\":%.2f,"
-      "\"sl_risk\":%.2f,\"open_positions\":%d,\"no_sl_positions\":%d,\"trend\":\"%s\",\"algo_enabled\":%s}",
+      "\"sl_risk\":%.2f,\"open_positions\":%d,\"no_sl_positions\":%d,\"trend\":\"%s\",\"algo_enabled\":%s",
       AccountInfoInteger(ACCOUNT_LOGIN),
       JsonEscape(AccountInfoString(ACCOUNT_NAME)),
       JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
@@ -292,6 +301,7 @@ void SendHeartbeat()
       noSlCount,
       trend,
       AlgoEnabled() ? "true" : "false");
+   body += ex;   // expected-profit fields + closing brace
 
    string resp;
    bool ok = HttpPost("/api/mt5/heartbeat", body, resp);
@@ -334,15 +344,37 @@ bool CloseAllTrades(string &msg)
   {
    int total = PositionsTotal();
    if(total == 0) { msg = "No open positions"; return true; }
-   int closed = 0, failed = 0;
+
+   // collect tickets first, then fire all close requests at once (async) = bulk close
+   ulong tickets[];
+   ArrayResize(tickets, 0);
    for(int i = total - 1; i >= 0; i--)
      {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0) continue;
-      if(g_trade.PositionClose(ticket)) closed++;
-      else failed++;
+      int n = ArraySize(tickets);
+      ArrayResize(tickets, n + 1);
+      tickets[n] = ticket;
      }
-   msg = StringFormat("Closed %d, failed %d", closed, failed);
+   uint t0 = GetTickCount();
+   g_trade.SetAsyncMode(true);
+   for(int i = 0; i < ArraySize(tickets); i++)
+      g_trade.PositionClose(tickets[i]);
+   g_trade.SetAsyncMode(false);
+
+   // wait (max 3s) for all of them to disappear
+   while(GetTickCount() - t0 < 3000 && PositionsTotal() > 0)
+      Sleep(20);
+
+   // retry leftovers one by one
+   int failed = 0;
+   for(int i = 0; i < ArraySize(tickets); i++)
+     {
+      if(!PositionSelectByTicket(tickets[i])) continue;
+      if(!g_trade.PositionClose(tickets[i])) failed++;
+     }
+   int closed = ArraySize(tickets) - failed;
+   msg = StringFormat("Closed %d, failed %d (%d ms)", closed, failed, (int)(GetTickCount() - t0));
    return (failed == 0);
   }
 
@@ -404,10 +436,14 @@ void ProcessCommands(string resp)
         }
       else if(type == "SET_CYCLE_TARGET")
         {
-         // handed to the Supertrend EA through a terminal global variable (it moves the green line)
+         // handed to the Supertrend EA through terminal global variables (it moves the BUY/SELL lines)
          double px = JsonGetDouble(obj, "price");
-         GlobalVariableSet("CGEA_CT_PRICE", px);
-         message = (px > 0.0) ? StringFormat("Cycle target set to %.5f", px) : "Cycle target cleared";
+         string side = JsonGetString(obj, "side");
+         StringToLower(side);
+         if(side == "" || side == "both" || side == "buy")  GlobalVariableSet("CGEA_CT_BUY",  px);
+         if(side == "" || side == "both" || side == "sell") GlobalVariableSet("CGEA_CT_SELL", px);
+         string sd = (side == "buy" ? "BUY" : (side == "sell" ? "SELL" : "BUY+SELL"));
+         message = (px > 0.0) ? StringFormat("%s cycle target set to %.5f", sd, px) : StringFormat("%s cycle target cleared", sd);
         }
       else { success = false; message = "unknown command " + type; }
 
